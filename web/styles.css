@@ -1016,3 +1016,343 @@ h3 { margin: 0; font-size: 1rem; font-weight: 600; }
   padding: 4px 0 2px;
 }
 
+/* ============================================================
+   v10 Studio-Level Minimal UI System (Open Canvas + Hairlines)
+   ============================================================ */
+.studio-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 2px 4px;
+}
+.studio-head h1 {
+  font-size: 1.82rem;
+  font-weight: 600;
+  letter-spacing: -0.028em;
+  line-height: 1.15;
+}
+.studio-date {
+  font-size: 0.82rem;
+  color: var(--ink-3);
+  font-weight: 500;
+  margin: 0 0 2px;
+}
+
+/* Unified Daily Progress Strip (Single calm anchor on Home) */
+.summary-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.summary-top {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.summary-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 0 -4px;
+}
+.next-dose-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+}
+.status-kicker {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+  margin-bottom: 2px;
+}
+.status-kicker.done { color: var(--med-accent); }
+.status-kicker.due { color: var(--danger); }
+
+/* Minimal Gemini Ask Bar on Home */
+.ask-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 58px;
+  padding: 8px 10px 8px 16px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 0.96rem;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+  transition: transform 0.14s var(--ease-smooth), background 0.14s ease, border-color 0.14s ease;
+}
+.ask-bar:hover {
+  background: var(--surface-2);
+  border-color: var(--accent);
+}
+.ask-bar:active { transform: scale(0.985); }
+.ask-bar-arrow {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Open prompt suggestion list (no boxed cards!) */
+.open-prompts {
+  display: flex;
+  flex-direction: column;
+  padding: 0 2px;
+}
+.open-prompt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 50px;
+  padding: 12px 4px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.14s ease;
+}
+.open-prompt-row:last-child { border-bottom: none; }
+.open-prompt-row:hover { color: var(--ink); }
+
+/* Grouped Hairline Container (replaces card soup) */
+.list-group {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  overflow: hidden;
+}
+.list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  min-height: 60px;
+}
+.list-row + .list-row {
+  border-top: 1px solid var(--border);
+}
+.list-row.clickable {
+  width: 100%;
+  border-left: none;
+  border-right: none;
+  border-bottom: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+.list-row.clickable:hover { background: var(--surface-2); }
+.list-row.clickable:first-child { border-top: none; }
+
+.group-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+  padding: 8px 6px 0;
+  margin: 0;
+}
+
+/* Slim Auto Progress Bar on Meds */
+.progress-line {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--track);
+  overflow: hidden;
+}
+.progress-line-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--med-accent);
+  transition: width 0.35s var(--ease-smooth);
+}
+
+/* Compact inline controls inside grouped Settings rows */
+.mini-seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  gap: 2px;
+}
+.mini-seg-btn {
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mini-seg-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent-on-soft);
+}
+.inline-name-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.96rem;
+  font-weight: 600;
+  text-align: right;
+  outline: none;
+  min-height: 36px;
+  max-width: 180px;
+}
+.inline-name-input:focus {
+  border-bottom: 1.5px solid var(--accent);
+}
+
+/* Minimal iOS-style switch */
+.switch-btn {
+  position: relative;
+  width: 48px;
+  height: 28px;
+  min-width: 48px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease;
+  padding: 0;
+}
+.switch-btn::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  transition: transform 0.18s var(--ease-smooth), background 0.18s ease;
+}
+.switch-btn.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.switch-btn.on::after {
+  transform: translateX(20px);
+  background: var(--accent-text);
+}
+
+/* Quiet link-style danger button */
+.text-danger-btn {
+  background: transparent;
+  border: none;
+  color: var(--danger);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  min-height: 44px;
+  padding: 0 12px;
+  cursor: pointer;
+  width: 100%;
+  text-align: center;
+}
+
+/* Open underline auth tabs */
+.auth-tabs {
+  display: flex;
+  gap: 20px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+.auth-tab {
+  position: relative;
+  background: transparent;
+  border: none;
+  padding: 10px 2px 12px;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 0.94rem;
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 44px;
+}
+.auth-tab.active {
+  color: var(--ink);
+}
+.auth-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+/* Empty schedule open canvas */
+.empty-open {
+  text-align: center;
+  padding: 36px 16px;
+}
+
+/* Clean quiet disclaimer strip */
+.disclaimer-quiet {
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--ink-3);
+  text-align: center;
+  padding: 4px 10px 0;
+  margin: 0;
+}
+
+/* Subtle taken fade inside grouped med list */
+.list-row.taken-row {
+  opacity: 0.68;
+}
+.pill-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+  margin-left: 6px;
+}
+
+

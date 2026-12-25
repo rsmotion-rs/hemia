@@ -154,7 +154,7 @@
   const defaultState = () => ({
     onboardingCompleted: false,
     name: "",
-    themeMode: "dark",   // dark | light | system (default dark Gemini-style)
+    themeMode: "system", // system (auto) | dark | light
     fontSize: "normal",  // normal | large
     reducedMotion: false,
     autoSpeak: false,
@@ -1186,16 +1186,20 @@
         el("p", { className: "auth-creator", text: "Created by Muhammad Irfan" })
       ]),
       el("div", { className: "card featured stack auth-card stagger stagger-1" }, [
-        el("div", { className: "segmented" }, [
+        el("div", { className: "auth-tabs", role: "tablist" }, [
           el("button", {
             type: "button",
-            className: `seg-btn ${isSignup ? "active" : ""}`,
+            role: "tab",
+            "aria-selected": isSignup ? "true" : "false",
+            className: `auth-tab ${isSignup ? "active" : ""}`,
             text: "Sign Up",
             onClick: () => { authMode = "signup"; render(); }
           }),
           el("button", {
             type: "button",
-            className: `seg-btn ${!isSignup ? "active" : ""}`,
+            role: "tab",
+            "aria-selected": !isSignup ? "true" : "false",
+            className: `auth-tab ${!isSignup ? "active" : ""}`,
             text: "Log In",
             onClick: () => { authMode = "login"; render(); }
           })
@@ -1222,81 +1226,109 @@
     ]);
   }
 
+  function formatPrettyDate() {
+    try {
+      return new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" });
+    } catch {
+      return todayKey();
+    }
+  }
+
+  function timeToMinutes(hhmm) {
+    const [h, m] = String(hhmm || "08:00").split(":").map(Number);
+    return (Number.isFinite(h) ? h : 8) * 60 + (Number.isFinite(m) ? m : 0);
+  }
+
+  function currentMinutes() {
+    const d = new Date();
+    return d.getHours() * 60 + d.getMinutes();
+  }
+
+  function pickSmartNextMed(meds, taken) {
+    const pending = meds.filter((m) => !taken.has(m.id));
+    if (pending.length === 0) return { med: null, status: "done" };
+    const nowMin = currentMinutes();
+    const upcoming = pending.find((m) => timeToMinutes(m.time) >= nowMin);
+    if (upcoming) return { med: upcoming, status: timeToMinutes(upcoming.time) - nowMin <= 30 ? "due" : "next" };
+    return { med: pending[0], status: "due" };
+  }
+
+  function detectMessageLanguage(text) {
+    const q = String(text || "").toLowerCase();
+    const hinglishHints = [
+      "hai", "hain", "kya", "kaise", "kaisa", "kaisi", "karo", "karna", "nahi", "nhi",
+      "mera", "meri", "mere", "tum", "aap", "aaj", "abhi", "mujhe", "batao", "bata",
+      "chahiye", "dawai", "dawa", "paani", "pani", "neend", "khana", "khane", "pehle",
+      "baad", "dard", "bukhar", "sar", "pet", "subah", "shaam", "raat", "bhai", "yaar",
+      "hinglish", "hindi", "mein", "theek", "acha", "achha", "kab", "kitna", "kitni", "kyu", "kyun"
+    ];
+    const words = q.split(/[^a-z0-9]+/).filter(Boolean);
+    const matches = words.filter((w) => hinglishHints.includes(w)).length;
+    if (matches >= 1) return "hinglish";
+    if (/\benglish\b/.test(q) && words.length <= 6) return "english";
+    if (words.length >= 3) return "english";
+    return state.language;
+  }
+
   function renderHome() {
     const meds = sortedMeds();
     const taken = getTakenSet();
     const takenCount = meds.filter((m) => taken.has(m.id)).length;
     const pct = meds.length > 0 ? Math.round((takenCount / meds.length) * 100) : 0;
-    const nextMed = meds.find((m) => !taken.has(m.id)) || meds[0] || null;
+    const { med: nextMed, status: nextStatus } = pickSmartNextMed(meds, taken);
     const isDarkNow = resolvedTheme() === "dark";
+    const live = isLiveAiConfigured();
 
-    const nextCard = nextMed
-      ? el("div", { className: "card stagger stagger-2" }, [
-          el("div", { className: "row-between" }, [
+    const firstPrompts = (state.language === "hinglish" ? STARTER_CARDS_HI : STARTER_CARDS_EN).slice(0, 3);
+
+    const nextRow = meds.length === 0
+      ? el("div", { className: "next-dose-inline", onClick: () => openMedModal(null) }, [
+          el("div", { className: "grow" }, [
+            el("span", { className: "status-kicker", text: "Schedule" }),
+            el("h3", { text: "Add your first medicine" }),
+            el("p", { className: "subtle", text: "Automatically tracks daily timing and progress." })
+          ]),
+          el("span", { className: "icon-btn bordered", "aria-hidden": "true" }, iconSvg("plus", "ic-sm", "var(--accent)"))
+        ])
+      : nextMed
+        ? el("div", { className: "next-dose-inline", onClick: () => switchTab("schedule") }, [
             el("div", { className: "grow" }, [
-              el("p", { className: "subtle", text: taken.has(nextMed.id) ? "All caught up for today" : "Next reminder" }),
-              el("h2", { text: nextMed.name }),
-              el("p", { className: "muted", text: `${nextMed.dosage} · ${formatTime(nextMed.time)} · ${nextMed.meal}` })
+              el("span", {
+                className: `status-kicker ${nextStatus === "due" ? "due" : ""}`,
+                text: nextStatus === "due" ? "Due now" : "Up next"
+              }),
+              el("h3", { text: nextMed.name }),
+              el("p", { className: "subtle", text: `${nextMed.dosage} · ${formatTime(nextMed.time)} · ${nextMed.meal}` })
             ]),
             el("button", {
               type: "button",
-              className: `check-circle ${taken.has(nextMed.id) ? "taken" : ""}`,
-              "aria-label": taken.has(nextMed.id) ? `Mark ${nextMed.name} pending` : `Mark ${nextMed.name} taken`,
-              onClick: () => toggleTaken(nextMed.id)
+              className: "check-circle",
+              "aria-label": `Mark ${nextMed.name} taken`,
+              onClick: (e) => {
+                e.stopPropagation();
+                toggleTaken(nextMed.id);
+              }
             }, iconSvg("check", "ic", "currentColor"))
           ])
-        ])
-      : el("div", { className: "card interactive stagger stagger-2", onClick: () => openMedModal(null) }, [
-          el("div", { className: "row-between" }, [
+        : el("div", { className: "next-dose-inline", onClick: () => switchTab("schedule") }, [
             el("div", { className: "grow" }, [
-              el("h3", { text: "Add your first medicine" }),
-              el("p", { className: "subtle", text: "Track daily doses and meal instructions privately on this device." })
+              el("span", { className: "status-kicker done", text: "All done" }),
+              el("h3", { text: "Every dose completed today" }),
+              el("p", { className: "subtle", text: "Resets automatically tomorrow." })
             ]),
-            el("span", { className: "icon-btn bordered", "aria-hidden": "true" }, iconSvg("plus", "ic", "var(--med-accent)"))
-          ])
-        ]);
-
-    const unifiedCard = el("div", { className: "card featured interactive stack stagger stagger-3", onClick: () => switchTab("assistant") }, [
-      el("div", { className: "row" }, [
-        geminiSparkle(true, false),
-        el("div", { className: "grow" }, [
-          el("h2", { text: "HEMIA AI" }),
-          el("p", {
-            className: "muted",
-            text: isLiveAiConfigured()
-              ? "Gemini Live AI connected — poochho kuch bhi."
-              : "One unified chat for health info, medicines & wellness."
-          })
-        ])
-      ]),
-      el("div", { className: "topic-row" }, [
-        el("div", { className: "topic-pill", text: "Health Info" }),
-        el("div", { className: "topic-pill", text: "Medicines" }),
-        el("div", { className: "topic-pill", text: "Wellness" })
-      ]),
-      el("button", {
-        type: "button",
-        className: "btn full",
-        onClick: (e) => {
-          e.stopPropagation();
-          switchTab("assistant");
-        }
-      }, [
-        iconSvg("sparkles", "ic-sm", "currentColor"),
-        el("span", { text: "Open HEMIA Chat" })
-      ])
-    ]);
+            iconSvg("check", "ic", "var(--med-accent)")
+          ]);
 
     return el("div", { className: "stack" }, [
-      el("div", { className: "row-between stagger" }, [
+      el("header", { className: "studio-head stagger" }, [
         el("div", {}, [
-          el("p", { className: "subtle", text: `${getGreeting()},` }),
-          el("h1", { text: state.name || "Friend" })
+          el("p", { className: "studio-date", text: formatPrettyDate() }),
+          el("h1", { text: `${getGreeting()}, ${(state.name || "Friend").split(" ")[0]}` })
         ]),
         el("button", {
           type: "button",
-          className: "icon-btn bordered",
-          "aria-label": "Toggle theme",
+          className: "icon-btn",
+          "aria-label": "Toggle light/dark theme",
           onClick: () => {
             state.themeMode = isDarkNow ? "light" : "dark";
             saveState();
@@ -1305,89 +1337,103 @@
           }
         }, iconSvg(isDarkNow ? "sun" : "moon", "ic", "currentColor"))
       ]),
-      el("div", { className: "card featured stagger stagger-1" }, [
-        el("div", { className: "row" }, [
+
+      // Single unified calm focus card
+      el("section", { className: "summary-strip stagger stagger-1", "aria-label": "Daily summary" }, [
+        el("div", { className: "summary-top" }, [
           makeProgressRing(pct, takenCount, meds.length),
           el("div", { className: "stack-sm grow" }, [
-            el("h2", { text: "Today's Medicines" }),
+            el("h2", { text: "Today's Routine" }),
             el("p", {
               className: "muted",
               text: meds.length === 0
-                ? "No medicines scheduled yet."
+                ? "No doses scheduled yet."
                 : takenCount === meds.length
-                  ? "Wonderful — every dose is complete today!"
-                  : `${meds.length - takenCount} dose(s) remaining today.`
-            }),
-            el("button", {
-              type: "button",
-              className: "btn secondary",
-              style: "min-height:40px; width:fit-content; padding:0 16px; font-size:0.86rem;",
-              text: "Open Schedule",
-              onClick: () => switchTab("schedule")
+                  ? `${takenCount}/${meds.length} taken — great consistency.`
+                  : `${meds.length - takenCount} remaining of ${meds.length} doses.`
             })
           ])
-        ])
+        ]),
+        el("div", { className: "summary-divider" }),
+        nextRow
       ]),
-      nextCard,
-      el("p", { className: "section-title stagger stagger-3", text: "Your AI Companion" }),
-      unifiedCard,
-      el("div", { className: "stagger stagger-3" }, makeDisclaimer(true))
+
+      // Minimal Gemini-style Ask bar
+      el("button", {
+        type: "button",
+        className: "ask-bar stagger stagger-2",
+        onClick: () => switchTab("assistant")
+      }, [
+        geminiSparkle(false, false),
+        el("span", {
+          className: "grow",
+          text: live ? "Ask HEMIA anything…" : "Connect Gemini AI & ask anything…"
+        }),
+        el("span", { className: "ask-bar-arrow", "aria-hidden": "true" }, iconSvg("arrowRight", "ic-sm", "currentColor"))
+      ]),
+
+      // Clean open hairline prompts (zero boxed card clutter)
+      el("div", { className: "open-prompts stagger stagger-3" },
+        firstPrompts.map((item) =>
+          el("button", {
+            type: "button",
+            className: "open-prompt-row",
+            onClick: () => {
+              switchTab("assistant");
+              if (isLiveAiConfigured()) sendChat(item.text);
+            }
+          }, [
+            el("span", { className: "grow", text: item.text }),
+            iconSvg("chevronRight", "ic-sm", "var(--ink-3)")
+          ])
+        )
+      ),
+
+      el("p", {
+        className: "disclaimer-quiet",
+        text: "HEMIA supports daily habits and does not replace professional medical advice."
+      })
+    ]);
+  }
+
+  function renderMedRow(m, isTaken) {
+    const overdue = !isTaken && timeToMinutes(m.time) < currentMinutes();
+    return el("div", { className: `list-row ${isTaken ? "taken-row" : ""}` }, [
+      el("button", {
+        type: "button",
+        className: `check-circle ${isTaken ? "taken" : ""}`,
+        "aria-label": isTaken ? `Mark ${m.name} pending` : `Mark ${m.name} taken`,
+        onClick: () => toggleTaken(m.id)
+      }, iconSvg("check", "ic", "currentColor")),
+      el("div", { className: "grow", style: "cursor:pointer; min-width:0;", onClick: () => openMedModal(m) }, [
+        el("div", { style: "display:flex; align-items:center; flex-wrap:wrap;" }, [
+          el("h3", { className: `med-name ${isTaken ? "taken" : ""}`, text: m.name }),
+          overdue ? el("span", { className: "pill-badge", text: "Due" }) : null
+        ]),
+        el("div", { className: "med-meta", text: `${m.dosage} · ${formatTime(m.time)} · ${m.meal}` }),
+        m.notes ? el("p", { className: "subtle", text: m.notes, style: "margin-top:2px;" }) : null
+      ]),
+      el("button", {
+        type: "button",
+        className: "icon-btn",
+        "aria-label": `Edit ${m.name}`,
+        onClick: () => openMedModal(m)
+      }, iconSvg("edit", "ic-sm", "currentColor"))
     ]);
   }
 
   function renderSchedule() {
     const meds = sortedMeds();
     const taken = getTakenSet();
-    const list = el("div", { className: "stack" });
-
-    if (meds.length === 0) {
-      list.appendChild(
-        el("div", { className: "card stagger center-text", style: "padding:26px 20px;" }, [
-          el("img", { src: "./assets/empty-meds.jpg", alt: "No medicines scheduled illustration", className: "empty-art" }),
-          el("h2", { text: "No medicines scheduled" }),
-          el("p", { className: "muted", text: "Add daily medicines with time and food notes.", style: "margin-top:6px;" }),
-          el("button", {
-            type: "button",
-            className: "btn",
-            style: "margin-top:16px;",
-            onClick: () => openMedModal(null)
-          }, [iconSvg("plus", "ic-sm", "currentColor"), el("span", { text: "Add Medicine" })])
-        ])
-      );
-    } else {
-      meds.forEach((m, idx) => {
-        const isTaken = taken.has(m.id);
-        list.appendChild(
-          el("div", { className: `card stagger stagger-${Math.min(3, idx + 1)}` }, [
-            el("div", { className: "med-item" }, [
-              el("button", {
-                type: "button",
-                className: `check-circle ${isTaken ? "taken" : ""}`,
-                "aria-label": isTaken ? `Mark ${m.name} pending` : `Mark ${m.name} taken`,
-                onClick: () => toggleTaken(m.id)
-              }, iconSvg("check", "ic", "currentColor")),
-              el("div", { className: "grow", style: "cursor:pointer;", onClick: () => openMedModal(m) }, [
-                el("h3", { className: `med-name ${isTaken ? "taken" : ""}`, text: m.name }),
-                el("div", { className: "med-meta", text: `${m.dosage} · ${formatTime(m.time)} · ${m.meal}` }),
-                m.notes ? el("p", { className: "subtle", text: m.notes, style: "margin-top:2px;" }) : null
-              ]),
-              el("button", {
-                type: "button",
-                className: "icon-btn",
-                "aria-label": `Edit ${m.name}`,
-                onClick: () => openMedModal(m)
-              }, iconSvg("edit", "ic-sm", "currentColor"))
-            ])
-          ])
-        );
-      });
-    }
+    const pendingMeds = meds.filter((m) => !taken.has(m.id));
+    const takenMeds = meds.filter((m) => taken.has(m.id));
+    const pct = meds.length > 0 ? Math.round((takenMeds.length / meds.length) * 100) : 0;
 
     return el("div", { className: "stack" }, [
-      el("div", { className: "row-between" }, [
+      el("header", { className: "studio-head" }, [
         el("div", {}, [
-          el("h1", { text: "Meds" }),
-          el("p", { className: "subtle", text: "Tap circle to check off today's dose" })
+          el("p", { className: "studio-date", text: meds.length > 0 ? `${takenMeds.length} of ${meds.length} taken` : formatPrettyDate() }),
+          el("h1", { text: "Medicines" })
         ]),
         el("button", {
           type: "button",
@@ -1396,7 +1442,36 @@
           onClick: () => openMedModal(null)
         }, [iconSvg("plus", "ic-sm", "currentColor"), el("span", { text: "Add" })])
       ]),
-      list
+      meds.length > 0
+        ? el("div", { className: "progress-line", "aria-label": `${pct} percent completed` }, [
+            el("div", { className: "progress-line-fill", style: `width:${pct}%;` })
+          ])
+        : null,
+      meds.length === 0
+        ? el("div", { className: "empty-open stagger" }, [
+            el("img", { src: "./assets/empty-meds.jpg", alt: "No medicines scheduled illustration", className: "empty-art" }),
+            el("h2", { text: "No medicines yet" }),
+            el("p", { className: "muted", text: "Add daily doses once — HEMIA sorts upcoming and completed doses automatically.", style: "margin-top:6px;" }),
+            el("button", {
+              type: "button",
+              className: "btn",
+              style: "margin-top:18px;",
+              onClick: () => openMedModal(null)
+            }, [iconSvg("plus", "ic-sm", "currentColor"), el("span", { text: "Add Medicine" })])
+          ])
+        : null,
+      pendingMeds.length > 0
+        ? el("p", { className: "group-label", text: `Upcoming (${pendingMeds.length})` })
+        : null,
+      pendingMeds.length > 0
+        ? el("div", { className: "list-group stagger" }, pendingMeds.map((m) => renderMedRow(m, false)))
+        : null,
+      takenMeds.length > 0
+        ? el("p", { className: "group-label", text: `Completed (${takenMeds.length})` })
+        : null,
+      takenMeds.length > 0
+        ? el("div", { className: "list-group stagger" }, takenMeds.map((m) => renderMedRow(m, true)))
+        : null
     ]);
   }
 
@@ -1633,7 +1708,6 @@
               })
             ])
           : null,
-        quickChips,
         el("div", { className: "gemini-composer" }, [
           input,
           el("button", {
@@ -1678,6 +1752,10 @@
     }
 
     if (!Array.isArray(state.messages)) state.messages = [];
+    const detected = detectMessageLanguage(clean);
+    if (detected !== state.language) {
+      state.language = detected;
+    }
     const prior = isRetry ? state.messages.slice(0, -1) : [...state.messages];
     lastAiError = null;
     if (!isRetry) {
@@ -1751,23 +1829,52 @@
   }
 
   function renderSettings() {
-    const nameInput = el("input", {
-      type: "text",
-      value: state.name,
-      maxlength: "60",
-      "aria-label": "Preferred greeting name"
-    });
     const live = isLiveAiConfigured();
     const initial = ((state.name || currentAccount?.name || "H").trim()[0] || "H").toUpperCase();
 
+    const nameInput = el("input", {
+      type: "text",
+      className: "inline-name-input",
+      value: state.name,
+      maxlength: "60",
+      placeholder: "Your name",
+      "aria-label": "Preferred greeting name"
+    });
+    const commitName = () => {
+      const nextName = (nameInput.value.trim() || "Friend").slice(0, 60);
+      if (nextName === state.name) return;
+      state.name = nextName;
+      saveState();
+      if (currentAccount) {
+        const updated = loadAccounts().map((a) =>
+          a.id === currentAccount.id ? { ...a, name: nextName } : a
+        );
+        saveAccounts(updated);
+        currentAccount = { ...currentAccount, name: nextName };
+      }
+      showToast("Saved automatically");
+    };
+    nameInput.addEventListener("blur", commitName);
+    nameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        nameInput.blur();
+      }
+    });
+
     return el("div", { className: "stack" }, [
-      el("div", {}, [
-        el("h1", { text: "Settings" }),
-        el("p", { className: "muted", text: "Account, saved data, theme, and live AI." })
+      el("header", { className: "studio-head" }, [
+        el("div", {}, [
+          el("p", { className: "studio-date", text: "HEMIA Studio" }),
+          el("h1", { text: "Settings" })
+        ])
       ]),
-      currentAccount
-        ? el("div", { className: "card featured stack-sm" }, [
-            el("div", { className: "row" }, [
+
+      // Group 1: Account & AI (single sleek grouped hairline block)
+      el("p", { className: "group-label", text: "Account & AI" }),
+      el("div", { className: "list-group" }, [
+        currentAccount
+          ? el("div", { className: "list-row" }, [
               el("div", { className: "auth-avatar", "aria-hidden": "true", text: initial }),
               el("div", { className: "grow account-meta" }, [
                 el("h3", { text: state.name || currentAccount.name }),
@@ -1776,7 +1883,7 @@
               el("button", {
                 type: "button",
                 className: "btn secondary",
-                style: "min-height:42px; padding:0 14px; font-size:0.82rem;",
+                style: "min-height:40px; padding:0 14px; font-size:0.82rem;",
                 text: "Log Out",
                 onClick: () => {
                   stopSpeaking();
@@ -1787,170 +1894,144 @@
                   lastAiError = null;
                   authMode = "login";
                   applyPreferences();
-                  showToast("Logged out safely. Data is saved!");
+                  showToast("Logged out. Data is saved.");
                   render();
                   window.scrollTo({ top: 0 });
                 }
               })
-            ]),
-            el("div", { className: "segmented" }, [
-              el("button", {
-                type: "button",
-                className: "seg-btn",
-                text: "Export Backup",
-                onClick: exportAccountBackup
-              }),
-              el("button", {
-                type: "button",
-                className: "seg-btn",
-                text: "Import Backup",
-                onClick: triggerImportBackup
-              })
             ])
-          ])
-        : null,
-      el("div", { className: "card featured stack-sm" }, [
-        el("div", { className: "row-between" }, [
-          el("div", { className: "row", style: "gap:10px;" }, [
-            geminiSparkle(false, false),
-            el("h3", { text: "Real Gemini AI" })
+          : null,
+        el("div", { className: "list-row" }, [
+          el("div", { className: "grow" }, [
+            el("h3", { text: "Display Name" }),
+            el("p", { className: "subtle", text: "Saves automatically" })
+          ]),
+          nameInput
+        ]),
+        el("button", { type: "button", className: "list-row clickable", onClick: openLiveAiModal }, [
+          geminiSparkle(false, false),
+          el("div", { className: "grow" }, [
+            el("h3", { text: "Gemini Live API Key" }),
+            el("p", { className: "subtle", text: live ? `Active · ${state.geminiModel || "Auto"}` : "Tap to connect free key" })
           ]),
           el("span", { className: `status-pill ${live ? "live" : ""}` }, [
             el("span", { className: "status-dot" }),
-            el("span", { text: live ? "Connected" : "Not Connected" })
+            el("span", { text: live ? "Live" : "Setup" })
           ])
         ]),
-        el("p", {
-          className: "subtle",
-          text: live
-            ? "Live Gemini AI is active and saved to your account."
-            : "Connect a free personal Gemini API key so HEMIA answers any question like real Gemini."
-        }),
-        el("button", {
-          type: "button",
-          className: "btn full",
-          text: live ? "Manage Live AI Key" : "Connect Free Gemini Key",
-          onClick: openLiveAiModal
-        })
-      ]),
-      el("div", { className: "card stack-sm" }, [
-        el("h3", { text: "Your Name" }),
-        el("div", { className: "row" }, [
-          el("div", { className: "field grow" }, nameInput),
-          el("button", {
-            type: "button",
-            className: "btn",
-            text: "Save",
-            onClick: () => {
-              const nextName = (nameInput.value.trim() || "Friend").slice(0, 60);
-              state.name = nextName;
-              saveState();
-              if (currentAccount) {
-                const updated = loadAccounts().map((a) =>
-                  a.id === currentAccount.id ? { ...a, name: nextName } : a
-                );
-                saveAccounts(updated);
-                currentAccount = { ...currentAccount, name: nextName };
-              }
-              showToast("Name updated");
-              render();
-            }
-          })
-        ])
-      ]),
-      el("div", { className: "card stack-sm" }, [
-        el("h3", { text: "Chat Language" }),
-        el("div", { className: "segmented" }, [
-          el("button", {
-            type: "button",
-            className: `seg-btn ${state.language === "hinglish" ? "active" : ""}`,
-            text: "Hinglish",
-            onClick: () => { state.language = "hinglish"; saveState(); render(); }
-          }),
-          el("button", {
-            type: "button",
-            className: `seg-btn ${state.language === "english" ? "active" : ""}`,
-            text: "English",
-            onClick: () => { state.language = "english"; saveState(); render(); }
-          })
-        ])
-      ]),
-      el("div", { className: "card stack-sm" }, [
-        el("h3", { text: "Theme" }),
-        el("div", { className: "segmented-3" }, [
-          ["dark", "Dark"],
-          ["light", "Light"],
-          ["system", "System"]
-        ].map(([mode, label]) =>
-          el("button", {
-            type: "button",
-            className: `seg-btn ${state.themeMode === mode ? "active" : ""}`,
-            text: label,
-            onClick: () => {
-              state.themeMode = mode;
-              saveState();
-              applyPreferences();
-              render();
-            }
-          })
-        ))
-      ]),
-      el("div", { className: "card stack-sm" }, [
-        el("h3", { text: "Text Size" }),
-        el("div", { className: "segmented" }, [
-          el("button", {
-            type: "button",
-            className: `seg-btn ${state.fontSize === "normal" ? "active" : ""}`,
-            text: "Normal",
-            onClick: () => {
-              state.fontSize = "normal";
-              saveState();
-              applyPreferences();
-              render();
-            }
-          }),
-          el("button", {
-            type: "button",
-            className: `seg-btn ${state.fontSize === "large" ? "active" : ""}`,
-            text: "Large",
-            onClick: () => {
-              state.fontSize = "large";
-              saveState();
-              applyPreferences();
-              render();
-            }
-          })
-        ])
-      ]),
-      el("div", { className: "card row-between" }, [
-        el("div", { className: "grow" }, [
-          el("h3", { text: "Read Replies Aloud" }),
-          el("p", { className: "subtle", text: "Auto-speak AI replies in a calm voice." })
+        el("button", { type: "button", className: "list-row clickable", onClick: exportAccountBackup }, [
+          el("div", { className: "grow" }, [
+            el("h3", { text: "Export Account Backup" }),
+            el("p", { className: "subtle", text: "Download chats & meds as JSON" })
+          ]),
+          iconSvg("chevronRight", "ic-sm", "var(--ink-3)")
         ]),
-        el("button", {
-          type: "button",
-          className: `seg-btn ${state.autoSpeak ? "active" : ""}`,
-          style: "min-width:74px;",
-          text: state.autoSpeak ? "On" : "Off",
-          onClick: () => {
-            state.autoSpeak = !state.autoSpeak;
-            if (!state.autoSpeak) stopSpeaking();
-            saveState();
-            render();
-          }
-        })
+        el("button", { type: "button", className: "list-row clickable", onClick: triggerImportBackup }, [
+          el("div", { className: "grow" }, [
+            el("h3", { text: "Import Backup" }),
+            el("p", { className: "subtle", text: "Restore saved JSON backup" })
+          ]),
+          iconSvg("chevronRight", "ic-sm", "var(--ink-3)")
+        ])
       ]),
-      makeDisclaimer(false),
+
+      // Group 2: Preferences (single sleek grouped hairline block)
+      el("p", { className: "group-label", text: "Preferences" }),
+      el("div", { className: "list-group" }, [
+        el("div", { className: "list-row" }, [
+          el("div", { className: "grow" }, [
+            el("h3", { text: "Appearance" }),
+            el("p", { className: "subtle", text: "Auto follows your phone" })
+          ]),
+          el("div", { className: "mini-seg" },
+            [["system", "Auto"], ["dark", "Dark"], ["light", "Light"]].map(([mode, label]) =>
+              el("button", {
+                type: "button",
+                className: `mini-seg-btn ${state.themeMode === mode ? "active" : ""}`,
+                text: label,
+                onClick: () => {
+                  state.themeMode = mode;
+                  saveState();
+                  applyPreferences();
+                  render();
+                }
+              })
+            )
+          )
+        ]),
+        el("div", { className: "list-row" }, [
+          el("div", { className: "grow" }, [
+            el("h3", { text: "Language" }),
+            el("p", { className: "subtle", text: "Auto-matches what you type" })
+          ]),
+          el("div", { className: "mini-seg" }, [
+            el("button", {
+              type: "button",
+              className: `mini-seg-btn ${state.language === "hinglish" ? "active" : ""}`,
+              text: "Hinglish",
+              onClick: () => { state.language = "hinglish"; saveState(); render(); }
+            }),
+            el("button", {
+              type: "button",
+              className: `mini-seg-btn ${state.language === "english" ? "active" : ""}`,
+              text: "English",
+              onClick: () => { state.language = "english"; saveState(); render(); }
+            })
+          ])
+        ]),
+        el("div", { className: "list-row" }, [
+          el("div", { className: "grow" }, [
+            el("h3", { text: "Text Size" }),
+            el("p", { className: "subtle", text: "Comfortable reading scale" })
+          ]),
+          el("div", { className: "mini-seg" }, [
+            el("button", {
+              type: "button",
+              className: `mini-seg-btn ${state.fontSize === "normal" ? "active" : ""}`,
+              text: "Std",
+              onClick: () => { state.fontSize = "normal"; saveState(); applyPreferences(); render(); }
+            }),
+            el("button", {
+              type: "button",
+              className: `mini-seg-btn ${state.fontSize === "large" ? "active" : ""}`,
+              text: "Large",
+              onClick: () => { state.fontSize = "large"; saveState(); applyPreferences(); render(); }
+            })
+          ])
+        ]),
+        el("div", { className: "list-row" }, [
+          el("div", { className: "grow" }, [
+            el("h3", { text: "Auto-Speak Replies" }),
+            el("p", { className: "subtle", text: "Read Gemini answers aloud" })
+          ]),
+          el("button", {
+            type: "button",
+            role: "switch",
+            "aria-checked": state.autoSpeak ? "true" : "false",
+            "aria-label": "Toggle auto-speak replies",
+            className: `switch-btn ${state.autoSpeak ? "on" : ""}`,
+            onClick: () => {
+              state.autoSpeak = !state.autoSpeak;
+              if (!state.autoSpeak) stopSpeaking();
+              saveState();
+              render();
+            }
+          })
+        ]),
+        el("button", { type: "button", className: "list-row clickable", onClick: playIntroSplash }, [
+          el("div", { className: "grow" }, [
+            el("h3", { text: "Replay Intro" }),
+            el("p", { className: "subtle", text: "Hi, I'm HEMIA · Muhammad Irfan" })
+          ]),
+          iconSvg("chevronRight", "ic-sm", "var(--ink-3)")
+        ])
+      ]),
+
+      el("p", { className: "disclaimer-quiet", text: DISCLAIMER }),
       el("button", {
         type: "button",
-        className: "btn secondary full",
-        text: "Replay Intro Animation",
-        onClick: playIntroSplash
-      }),
-      el("button", {
-        type: "button",
-        className: "btn danger full",
-        text: "Delete This Account & Data",
+        className: "text-danger-btn",
+        text: "Delete Account & Saved Data",
         onClick: () => {
           if (!currentAccount) return;
           if (!window.confirm(`Delete account "${currentAccount.email}" and its saved data from this browser?`)) return;
