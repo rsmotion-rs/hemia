@@ -1,11 +1,16 @@
-const CACHE_NAME = "hemia-pwa-v1";
+const CACHE_NAME = "hemia-pwa-v3";
 const ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./manifest.json",
-  "./icon.svg"
+  "./icon.svg",
+  "./assets/welcome-hero.jpg",
+  "./assets/empty-meds.jpg",
+  "./assets/app-icon.jpg",
+  "./fonts/outfit.ttf",
+  "./fonts/plus-jakarta-sans.ttf"
 ];
 
 self.addEventListener("install", (event) => {
