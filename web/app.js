@@ -403,7 +403,7 @@
   let gisInitializedFor = "";
   function mountGoogleSignInButton(container, attempt = 0) {
     const clientId = getGoogleClientId();
-    if (!clientId || !container) return;
+    if (!clientId || !container || !container.isConnected) return;
     if (!window.google || !window.google.accounts || !window.google.accounts.id) {
       if (attempt < 15) setTimeout(() => mountGoogleSignInButton(container, attempt + 1), 300);
       return;
@@ -595,12 +595,15 @@
   let authMode = loadAccounts().length > 0 ? "login" : "signup";
   let activeTab = "home";
   let isAiThinking = false;
+  let chatRequestId = 0;
   let isListening = false;
   let activeRecognition = null;
   let speakingIndex = null;
   let lastAiError = null;
   let fallbackCounter = 0;
   let toastTimer = null;
+  let activeIntroSession = 0;
+  let introCleanupTimer = null;
 
   const introRoot = document.getElementById("intro-root");
   const appRoot = document.getElementById("app");
@@ -692,11 +695,11 @@
     return "Good evening";
   }
 
-  function stopSpeaking() {
+  function stopSpeaking(silent = false) {
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     if (speakingIndex !== null) {
       speakingIndex = null;
-      render();
+      if (!silent) render();
     }
   }
 
@@ -721,13 +724,14 @@
     render();
   }
 
-  function stopListening() {
+  function stopListening(silent = false) {
+    const wasListening = isListening || Boolean(activeRecognition);
     if (activeRecognition) {
       try { activeRecognition.stop(); } catch {}
       activeRecognition = null;
     }
     isListening = false;
-    render();
+    if (wasListening && !silent) render();
   }
 
   function startVoiceInput(onText) {
@@ -1208,6 +1212,11 @@
 
   function playIntroSplash() {
     if (!introRoot) return;
+    const sessionId = ++activeIntroSession;
+    if (introCleanupTimer) {
+      clearTimeout(introCleanupTimer);
+      introCleanupTimer = null;
+    }
     introRoot.textContent = "";
     introRoot.className = "intro-splash";
 
@@ -1228,14 +1237,16 @@
     let autoTimer = null;
 
     const dismiss = () => {
-      if (finished) return;
+      if (finished || sessionId !== activeIntroSession) return;
       finished = true;
       if (typeTimer) clearTimeout(typeTimer);
       if (autoTimer) clearTimeout(autoTimer);
       introRoot.classList.add("leaving");
-      setTimeout(() => {
+      introCleanupTimer = setTimeout(() => {
+        if (sessionId !== activeIntroSession) return;
         introRoot.className = "hidden";
         introRoot.textContent = "";
+        introCleanupTimer = null;
       }, 540);
     };
 
@@ -1272,13 +1283,15 @@
 
     let idx = 0;
     const step = () => {
-      if (finished) return;
+      if (finished || sessionId !== activeIntroSession) return;
       idx += 1;
       typedEl.textContent = fullTitle.slice(0, idx);
       if (idx < fullTitle.length) {
         typeTimer = setTimeout(step, 75);
       } else {
-        setTimeout(() => cursorEl.classList.add("done"), 300);
+        setTimeout(() => {
+          if (sessionId === activeIntroSession) cursorEl.classList.add("done");
+        }, 300);
         creditEl.classList.add("show");
         subEl.classList.add("show");
         autoTimer = setTimeout(dismiss, 1850);
@@ -1897,27 +1910,6 @@
       }
     });
 
-    const quickChips = el("div", { className: "chips-row" }, [
-      el("button", {
-        type: "button",
-        className: `chip ${state.language === "hinglish" ? "active" : ""}`,
-        text: "Hinglish",
-        onClick: () => { state.language = "hinglish"; saveState(); render(); }
-      }),
-      el("button", {
-        type: "button",
-        className: `chip ${state.language === "english" ? "active" : ""}`,
-        text: "English",
-        onClick: () => { state.language = "english"; saveState(); render(); }
-      }),
-      el("button", {
-        type: "button",
-        className: "chip",
-        text: "Meds Schedule",
-        onClick: () => switchTab("schedule")
-      })
-    ]);
-
     return el("div", { className: "gemini-chat" }, [
       // Pinned sleek top header
       el("header", { className: "gemini-topbar" }, [
@@ -1946,7 +1938,9 @@
               className: "icon-btn",
               "aria-label": "New chat",
               onClick: () => {
-                stopSpeaking();
+                chatRequestId += 1;
+                isAiThinking = false;
+                stopSpeaking(true);
                 state.messages = [];
                 lastAiError = null;
                 saveState();
@@ -2053,12 +2047,13 @@
     if (detected !== state.language) {
       state.language = detected;
     }
+    const reqId = ++chatRequestId;
     const prior = isRetry ? state.messages.slice(0, -1) : [...state.messages];
     lastAiError = null;
     if (!isRetry) {
       state.messages.push({ role: "user", text: clean });
-      saveState();
     }
+    saveState();
 
     isAiThinking = true;
     render();
@@ -2066,6 +2061,7 @@
 
     try {
       const res = await requestLiveAiReply(prior, clean);
+      if (reqId !== chatRequestId) return;
       state.messages.push({ role: "model", text: res.text });
       saveState();
       isAiThinking = false;
@@ -2073,6 +2069,7 @@
       scrollChatToBottom();
       if (state.autoSpeak) toggleSpeak(state.messages.length - 1, res.text);
     } catch (err) {
+      if (reqId !== chatRequestId) return;
       isAiThinking = false;
       lastAiError = friendlyGeminiError(err);
       render();
@@ -2150,6 +2147,7 @@
         currentAccount = { ...currentAccount, name: nextName };
       }
       showToast("Saved automatically");
+      render();
     };
     nameInput.addEventListener("blur", commitName);
     nameInput.addEventListener("keydown", (e) => {
@@ -2194,8 +2192,10 @@
                 style: "min-height:40px; padding:0 14px; font-size:0.82rem;",
                 text: "Log Out",
                 onClick: () => {
-                  stopSpeaking();
-                  stopListening();
+                  chatRequestId += 1;
+                  isAiThinking = false;
+                  stopSpeaking(true);
+                  stopListening(true);
                   currentAccount = null;
                   setActiveSession(null);
                   state = defaultState();
@@ -2354,6 +2354,10 @@
         onClick: () => {
           if (!currentAccount) return;
           if (!window.confirm(`Delete account "${currentAccount.email}" and its saved data from this browser?`)) return;
+          chatRequestId += 1;
+          isAiThinking = false;
+          stopSpeaking(true);
+          stopListening(true);
           const delId = currentAccount.id;
           const remaining = loadAccounts().filter((a) => a.id !== delId);
           saveAccounts(remaining);
@@ -2410,6 +2414,10 @@
               text: "Delete",
               onClick: () => {
                 state.medicines = state.medicines.filter((m) => m.id !== existing.id);
+                const today = todayKey();
+                if (Array.isArray(state.takenByDate[today])) {
+                  state.takenByDate[today] = state.takenByDate[today].filter((id) => id !== existing.id);
+                }
                 saveState();
                 closeModal();
                 showToast("Medicine removed");
@@ -2456,8 +2464,8 @@
   function switchTab(tab) {
     activeTab = tab;
     try { localStorage.setItem(LAST_TAB_KEY, tab); } catch {}
-    stopListening();
-    stopSpeaking();
+    stopListening(true);
+    stopSpeaking(true);
     render();
     if (tab === "assistant") scrollChatToBottom();
     else window.scrollTo({ top: 0 });

@@ -1405,6 +1405,8 @@ h3 { margin: 0; font-size: 1rem; font-weight: 600; }
 .google-badge-g {
   width: 22px;
   height: 22px;
+  min-width: 22px;
+  flex-shrink: 0;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;

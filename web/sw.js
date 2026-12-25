@@ -1,14 +1,14 @@
-const CACHE_NAME = "hemia-pwa-v11";
+const CACHE_NAME = "hemia-pwa-v13";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./manifest.json",
-  "./icon.svg",
   "./assets/welcome-hero.jpg",
   "./assets/empty-meds.jpg",
-  "./assets/app-icon.jpg",
+  "./assets/hemia-logo-512.png",
+  "./assets/hemia-logo.png",
   "./fonts/outfit.ttf",
   "./fonts/plus-jakarta-sans.ttf"
 ];
