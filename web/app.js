@@ -460,7 +460,18 @@
     return text;
   }
 
-  async function discoverGeminiModel(apiKey) {
+  function parseGeminiVersion(name) {
+    const m = String(name || "").match(/gemini-(\d+)(?:\.(\d+))?/i);
+    if (!m) return 0;
+    return Number(m[1]) * 100 + Number(m[2] || 0);
+  }
+
+  function extractSuggestedModel(errMsg) {
+    const m = String(errMsg || "").match(/use\s+(?:models\/)?(gemini-[a-z0-9.\-]+)/i);
+    return m ? m[1] : "";
+  }
+
+  async function discoverGeminiModels(apiKey) {
     const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
       method: "GET",
       headers: { "x-goog-api-key": apiKey }
@@ -476,18 +487,21 @@
       throw err;
     }
     const data = await res.json();
+    const skip = /(embedding|imagen|tts|audio|live|image|veo|lyria|robotics|computer-use|aqa)/i;
     const models = (Array.isArray(data?.models) ? data.models : [])
       .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
       .map((m) => String(m.name || "").replace(/^models\//, ""))
-      .filter((name) => name.includes("gemini") && !name.includes("embedding") && !name.includes("imagen") && !name.includes("tts") && !name.includes("live"));
+      .filter((name) => name.includes("gemini") && !skip.test(name));
 
-    const preferred =
-      models.find((n) => /^gemini-2\.5-flash$/.test(n)) ||
-      models.find((n) => /^gemini-2\.0-flash$/.test(n)) ||
-      models.find((n) => n.includes("flash") && !n.includes("thinking") && !n.includes("image")) ||
-      models.find((n) => n.includes("gemini") && !n.includes("image")) ||
-      models[0];
-    return preferred || "";
+    return models.sort((a, b) => {
+      const va = parseGeminiVersion(a);
+      const vb = parseGeminiVersion(b);
+      if (vb !== va) return vb - va;
+      const score = (n) =>
+        (n.includes("flash-lite") ? 4 : n.includes("flash") ? 3 : 1) -
+        (/(preview|exp)/i.test(n) ? 0.5 : 0);
+      return score(b) - score(a);
+    });
   }
 
   function friendlyGeminiError(err) {
@@ -507,6 +521,25 @@
     return msg;
   }
 
+  async function tryGeminiModel(model, baseSystem, baseContents, apiKey) {
+    const useFastConfig = /^gemini-2\.5-flash$/i.test(model);
+    const generationConfig = useFastConfig
+      ? { temperature: 0.7, maxOutputTokens: 1024, thinkingConfig: { thinkingBudget: 0 } }
+      : { temperature: 0.7, maxOutputTokens: 1024 };
+    try {
+      return await callGeminiModel(model, { systemInstruction: baseSystem, contents: baseContents, generationConfig }, apiKey);
+    } catch (e) {
+      if (useFastConfig && /thinking/i.test(e.message || "")) {
+        return await callGeminiModel(
+          model,
+          { systemInstruction: baseSystem, contents: baseContents, generationConfig: { temperature: 0.7, maxOutputTokens: 1024 } },
+          apiKey
+        );
+      }
+      throw e;
+    }
+  }
+
   async function requestLiveAiReply(history, userPrompt, keyOverride = null) {
     const apiKey = cleanApiKeyInput(keyOverride !== null ? keyOverride : state.geminiApiKey);
     if (apiKey.length < 20) {
@@ -517,17 +550,22 @@
     const baseSystem = { parts: [{ text: buildSystemPrompt() }] };
 
     const tried = new Set();
-    const candidates = [state.geminiModel, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"]
-      .filter((m) => m && !tried.has(m) && (tried.add(m), true));
+    const queue = [
+      state.geminiModel,
+      "gemini-3.5-flash-lite",
+      "gemini-3.5-flash",
+      "gemini-3.0-flash",
+      "gemini-2.5-flash-lite",
+      "gemini-2.5-flash"
+    ].filter(Boolean);
 
     let lastErr = null;
-    for (const model of candidates) {
-      const generationConfig = model === "gemini-2.5-flash"
-        ? { temperature: 0.7, maxOutputTokens: 1024, thinkingConfig: { thinkingBudget: 0 } }
-        : { temperature: 0.7, maxOutputTokens: 1024 };
-      const payload = { systemInstruction: baseSystem, contents: baseContents, generationConfig };
+    while (queue.length > 0) {
+      const model = queue.shift();
+      if (!model || tried.has(model)) continue;
+      tried.add(model);
       try {
-        const text = await callGeminiModel(model, payload, apiKey);
+        const text = await tryGeminiModel(model, baseSystem, baseContents, apiKey);
         if (keyOverride === null && state.geminiModel !== model) {
           state.geminiModel = model;
           saveState();
@@ -535,26 +573,38 @@
         return { text, model };
       } catch (e) {
         lastErr = e;
-        if (e.status === 401 || e.status === 403 || /api[_ ]?key/i.test(e.message || "")) {
+        if (e.status === 401 || e.status === 403 || /api[_ ]?key.*invalid|api_key_invalid/i.test(e.message || "")) {
           throw e;
+        }
+        const suggested = extractSuggestedModel(e.message);
+        if (suggested && !tried.has(suggested)) {
+          queue.unshift(suggested);
         }
       }
     }
 
-    // Auto-discover the newest generateContent Gemini model available for this API key
-    const discovered = await discoverGeminiModel(apiKey);
-    if (discovered && !tried.has(discovered)) {
-      const payload = {
-        systemInstruction: baseSystem,
-        contents: baseContents,
-        generationConfig: { temperature: 0.7, maxOutputTokens: 1024 }
-      };
-      const text = await callGeminiModel(discovered, payload, apiKey);
-      if (keyOverride === null) {
-        state.geminiModel = discovered;
-        saveState();
+    // Fallback: auto-discover newest generateContent models available for this key and try them one by one
+    try {
+      const discoveredList = await discoverGeminiModels(apiKey);
+      for (const model of discoveredList.slice(0, 8)) {
+        if (tried.has(model)) continue;
+        tried.add(model);
+        try {
+          const text = await tryGeminiModel(model, baseSystem, baseContents, apiKey);
+          if (keyOverride === null) {
+            state.geminiModel = model;
+            saveState();
+          }
+          return { text, model };
+        } catch (e) {
+          lastErr = e;
+          if (e.status === 401 || e.status === 403 || /api[_ ]?key.*invalid|api_key_invalid/i.test(e.message || "")) {
+            throw e;
+          }
+        }
       }
-      return { text, model: discovered };
+    } catch (discoverErr) {
+      if (!lastErr) lastErr = discoverErr;
     }
 
     throw lastErr || new Error("No working Gemini model found for this API key.");

@@ -1,4 +1,4 @@
-const CACHE_NAME = "hemia-pwa-v7";
+const CACHE_NAME = "hemia-pwa-v8";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
