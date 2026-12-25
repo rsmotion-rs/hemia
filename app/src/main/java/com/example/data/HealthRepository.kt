@@ -435,4 +435,27 @@ class HealthRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    suspend fun clearAllChatMessages(): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/chatMessages"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/chatMessages"
+            val snapshot = db.collection("users").document(uid)
+                .collection("chatMessages")
+                .get()
+                .await()
+            if (snapshot.documents.isNotEmpty()) {
+                val batch = db.batch()
+                snapshot.documents.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
 }

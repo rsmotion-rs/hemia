@@ -3,10 +3,7 @@ package com.example.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.HealthAndSafety
-import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -41,115 +38,104 @@ data class HemiaGlassPalette(
     val scrimTint: Color,
 )
 
-private val PearlGlassPalette = HemiaGlassPalette(
+private val WarmLightPalette = HemiaGlassPalette(
     isDark = false,
-    baseBg = PearlBase,
-    auraPrimary = PearlGlowAqua,
-    auraSecondary = PearlGlowMint,
-    auraTertiary = PearlGlowLavender,
-    ink = PearlInk,
-    inkSecondary = PearlInkSecondary,
-    inkMuted = PearlInkMuted,
-    cardFill = PearlCardFill,
-    cardFillStrong = PearlCardFillStrong,
-    cardFillSubtle = PearlCardFillSubtle,
-    borderHighlight = PearlBorderHighlight,
-    borderShadow = PearlBorderShadow,
-    bottomBarFill = Color(0xD9FFFFFF),
-    scrimTint = Color(0x47FFFFFF),
+    baseBg = IvoryBase,
+    auraPrimary = Color(0xFFE7EFEA),
+    auraSecondary = Color(0xFFF3ECE1),
+    auraTertiary = Color(0xFFE5ECF2),
+    ink = IvoryInk,
+    inkSecondary = IvoryInkSecondary,
+    inkMuted = IvoryInkMuted,
+    cardFill = IvorySurface,
+    cardFillStrong = IvorySurface,
+    cardFillSubtle = IvorySurfaceSubtle,
+    borderHighlight = IvoryBorder,
+    borderShadow = IvoryBorderStrong,
+    bottomBarFill = IvorySurface,
+    scrimTint = Color.Transparent,
 )
 
-private val MidnightGlassPalette = HemiaGlassPalette(
+private val DeepDarkPalette = HemiaGlassPalette(
     isDark = true,
-    baseBg = MidnightBase,
-    auraPrimary = MidnightGlowEmerald,
-    auraSecondary = MidnightGlowSapphire,
-    auraTertiary = MidnightGlowIndigo,
-    ink = MidnightInk,
-    inkSecondary = MidnightInkSecondary,
-    inkMuted = MidnightInkMuted,
-    cardFill = MidnightCardFill,
-    cardFillStrong = MidnightCardFillStrong,
-    cardFillSubtle = MidnightCardFillSubtle,
-    borderHighlight = MidnightBorderHighlight,
-    borderShadow = MidnightBorderShadow,
-    bottomBarFill = Color(0xCC0C1726),
-    scrimTint = Color(0x2E060D16),
+    baseBg = SlateBase,
+    auraPrimary = Color(0xFF152622),
+    auraSecondary = Color(0xFF1D221D),
+    auraTertiary = Color(0xFF152028),
+    ink = SlateInk,
+    inkSecondary = SlateInkSecondary,
+    inkMuted = SlateInkMuted,
+    cardFill = SlateSurface,
+    cardFillStrong = SlateSurface,
+    cardFillSubtle = SlateSurfaceSubtle,
+    borderHighlight = SlateBorder,
+    borderShadow = SlateBorderStrong,
+    bottomBarFill = SlateSurface,
+    scrimTint = Color.Transparent,
 )
 
-private val PearlColorScheme = lightColorScheme(
-    primary = AccentMedicineDeep,
+private val WarmLightColorScheme = lightColorScheme(
+    primary = BrandTeal,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFD1FAE5),
-    onPrimaryContainer = Color(0xFF064E3B),
-    secondary = AccentHealthInfoDeep,
+    primaryContainer = BrandTealContainer,
+    onPrimaryContainer = BrandTealOnContainer,
+    secondary = AccentAmber,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE0F2FE),
-    onSecondaryContainer = Color(0xFF0C4A6E),
-    tertiary = AccentEverydayQaDeep,
+    secondaryContainer = AccentAmberContainer,
+    onSecondaryContainer = Color(0xFF5A300B),
+    tertiary = AccentSlateBlue,
     onTertiary = Color.White,
-    background = PearlBase,
-    onBackground = PearlInk,
-    surface = PearlCardFillStrong,
-    onSurface = PearlInk,
-    surfaceVariant = Color(0xFFE8F1F8),
-    onSurfaceVariant = PearlInkSecondary,
+    background = IvoryBase,
+    onBackground = IvoryInk,
+    surface = IvorySurface,
+    onSurface = IvoryInk,
+    surfaceVariant = IvorySurfaceSubtle,
+    onSurfaceVariant = IvoryInkSecondary,
+    outline = IvoryBorderStrong,
+    outlineVariant = IvoryBorder,
     error = ErrorCoralLight,
     onError = Color.White,
 )
 
-private val MidnightColorScheme = darkColorScheme(
-    primary = AccentMedicine,
-    onPrimary = Color(0xFF042F21),
-    primaryContainer = Color(0xFF064E3B),
-    onPrimaryContainer = Color(0xFFA7F3D0),
-    secondary = AccentHealthInfo,
-    onSecondary = Color(0xFF042A3D),
-    secondaryContainer = Color(0xFF0C4A6E),
-    onSecondaryContainer = Color(0xFFBAE6FD),
-    tertiary = AccentEverydayQa,
-    onTertiary = Color(0xFF141840),
-    background = MidnightBase,
-    onBackground = MidnightInk,
-    surface = Color(0xFF0F1A2A),
-    onSurface = MidnightInk,
-    surfaceVariant = Color(0xFF162436),
-    onSurfaceVariant = MidnightInkSecondary,
+private val DeepDarkColorScheme = darkColorScheme(
+    primary = BrandTealLight,
+    onPrimary = Color(0xFF062E27),
+    primaryContainer = BrandTealDarkContainer,
+    onPrimaryContainer = BrandTealDarkOnContainer,
+    secondary = AccentAmberLight,
+    onSecondary = Color(0xFF3E2208),
+    secondaryContainer = AccentAmberDarkContainer,
+    onSecondaryContainer = Color(0xFFFDE4C8),
+    tertiary = AccentSlateBlueLight,
+    onTertiary = Color(0xFF0D2844),
+    background = SlateBase,
+    onBackground = SlateInk,
+    surface = SlateSurface,
+    onSurface = SlateInk,
+    surfaceVariant = SlateSurfaceSubtle,
+    onSurfaceVariant = SlateInkSecondary,
+    outline = SlateBorderStrong,
+    outlineVariant = SlateBorder,
     error = ErrorCoral,
-    onError = Color.White,
+    onError = Color(0xFF3A0806),
 )
 
 val HemiaShapes = Shapes(
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(26.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(24.dp),
 )
 
-val LocalHemiaGlass = staticCompositionLocalOf { PearlGlassPalette }
+val LocalHemiaGlass = staticCompositionLocalOf { WarmLightPalette }
 val LocalReducedMotion = staticCompositionLocalOf { false }
 
-fun AssistantType.accentColor(): Color = when (this) {
-    AssistantType.HEALTH_INFO -> AccentHealthInfo
-    AssistantType.MEDICINE_REMINDER -> AccentMedicine
-    AssistantType.WELLNESS_GUIDE -> AccentWellness
-    AssistantType.EVERYDAY_QA -> AccentEverydayQa
-}
+fun AssistantType.accentColor(): Color = BrandTeal
 
-/** High-contrast foreground tint for text/icons sitting over frosted glass cards. */
-fun AssistantType.accessibleAccent(isDark: Boolean): Color = when (this) {
-    AssistantType.HEALTH_INFO -> if (isDark) AccentHealthInfo else AccentHealthInfoDeep
-    AssistantType.MEDICINE_REMINDER -> if (isDark) AccentMedicine else AccentMedicineDeep
-    AssistantType.WELLNESS_GUIDE -> if (isDark) AccentWellness else AccentWellnessDeep
-    AssistantType.EVERYDAY_QA -> if (isDark) AccentEverydayQa else AccentEverydayQaDeep
-}
+fun AssistantType.accessibleAccent(isDark: Boolean): Color =
+    if (isDark) BrandTealLight else BrandTeal
 
-fun AssistantType.iconVector(): ImageVector = when (this) {
-    AssistantType.HEALTH_INFO -> Icons.Rounded.HealthAndSafety
-    AssistantType.MEDICINE_REMINDER -> Icons.Rounded.Medication
-    AssistantType.WELLNESS_GUIDE -> Icons.Rounded.AutoAwesome
-    AssistantType.EVERYDAY_QA -> Icons.Rounded.Forum
-}
+fun AssistantType.iconVector(): ImageVector = Icons.Rounded.HealthAndSafety
 
 @Composable
 fun HemiaTheme(
@@ -165,12 +151,12 @@ fun HemiaTheme(
         ThemeMode.DARK -> true
     }
 
-    val glassPalette = if (useDark) MidnightGlassPalette else PearlGlassPalette
-    val colorScheme = if (useDark) MidnightColorScheme else PearlColorScheme
+    val palette = if (useDark) DeepDarkPalette else WarmLightPalette
+    val colorScheme = if (useDark) DeepDarkColorScheme else WarmLightColorScheme
     val typography = buildHemiaTypography(fontScale.multiplier)
 
     CompositionLocalProvider(
-        LocalHemiaGlass provides glassPalette,
+        LocalHemiaGlass provides palette,
         LocalReducedMotion provides reducedMotion,
     ) {
         MaterialTheme(

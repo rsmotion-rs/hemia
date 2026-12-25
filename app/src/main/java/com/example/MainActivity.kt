@@ -59,8 +59,8 @@ import com.example.model.ThemeMode
 import com.example.notifications.MedicineReminderScheduler
 import com.example.ui.components.FluidAuraBackground
 import com.example.ui.components.SlidingGlassBottomBar
+import com.example.model.AssistantType
 import com.example.ui.screens.AssistantChatScreen
-import com.example.ui.screens.AssistantsHubScreen
 import com.example.ui.screens.AuthWelcomeScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.MedicineEditorBottomSheet
@@ -288,25 +288,23 @@ private fun AuthenticatedHemiaShell(
                     ) { screen ->
                         when (screen) {
                             is HemiaScreen.AssistantChat -> {
-                                val messages = remember(state.allChatMessages, screen.type) {
-                                    state.allChatMessages.filter { it.resolvedAssistant == screen.type }
-                                }
-                                val streamState = state.chatStreamStates[screen.type] ?: ChatStreamState.Idle
+                                val unifiedType = AssistantType.UNIFIED
+                                val streamState = state.chatStreamStates[unifiedType] ?: ChatStreamState.Idle
                                 AssistantChatScreen(
-                                    type = screen.type,
-                                    messages = messages,
+                                    type = unifiedType,
+                                    messages = state.allChatMessages,
                                     streamState = streamState,
                                     voiceState = voiceState,
                                     autoSpeakReplies = state.autoSpeakReplies,
                                     onToggleAutoSpeak = viewModel::setAutoSpeakReplies,
-                                    onStartVoice = { viewModel.startVoiceQuestion(screen.type) },
+                                    onStartVoice = { viewModel.startVoiceQuestion(unifiedType) },
                                     onStopVoiceAndSend = viewModel::stopVoiceAndSend,
                                     onCancelVoice = viewModel::cancelVoiceListening,
                                     onToggleSpeakMessage = viewModel::toggleSpeakMessage,
                                     onDismissVoiceError = viewModel::dismissVoiceError,
-                                    onSendMessage = { prompt -> viewModel.sendAiMessage(screen.type, prompt) },
-                                    onClearChat = { viewModel.clearChat(screen.type) },
-                                    onDismissError = { viewModel.dismissChatError(screen.type) },
+                                    onSendMessage = { prompt -> viewModel.sendAiMessage(unifiedType, prompt) },
+                                    onClearChat = { viewModel.clearChat(unifiedType) },
+                                    onDismissError = { viewModel.dismissChatError(unifiedType) },
                                     onOpenSchedule = { viewModel.selectTab(BottomTab.Schedule) },
                                     onBack = { viewModel.navigateBackToAssistantsOrHome() },
                                 )
@@ -340,8 +338,13 @@ private fun AuthenticatedHemiaShell(
                                                 contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp),
                                             )
 
-                                            BottomTab.Assistants -> AssistantsHubScreen(
-                                                allMessages = state.allChatMessages,
+                                            BottomTab.Assistants -> HomeDashboardScreen(
+                                                displayName = effectiveName,
+                                                medicines = state.medicines,
+                                                takenIdsToday = state.takenMedicineIdsToday,
+                                                onToggleDose = viewModel::toggleDoseTaken,
+                                                onAddMedicine = viewModel::openAddMedicineSheet,
+                                                onOpenSchedule = { viewModel.selectTab(BottomTab.Schedule) },
                                                 onOpenAssistant = viewModel::openAssistant,
                                                 contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp),
                                             )

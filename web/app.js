@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "hemia_web_pwa_v2";
+  const STORAGE_KEY = "hemia_web_pwa_v3";
   const DISCLAIMER =
     "HEMIA supports users and does not replace doctors or professional medical advice. Always consult a qualified doctor for diagnosis or treatment.";
 
@@ -22,9 +22,6 @@
     ],
     moon: [
       ["path", { d: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" }]
-    ],
-    chat: [
-      ["path", { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }]
     ],
     shield: [
       ["path", { d: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" }],
@@ -73,9 +70,9 @@
     sparkles: [
       ["path", { d: "m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z" }]
     ],
-    bell: [
-      ["path", { d: "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" }],
-      ["path", { d: "M10.3 21a1.94 1.94 0 0 0 3.4 0" }]
+    calendar: [
+      ["rect", { x: "3", y: "4", width: "18", height: "18", rx: "2" }],
+      ["path", { d: "M16 2v4M8 2v4M3 10h18" }]
     ],
     arrowRight: [
       ["path", { d: "M5 12h14m-7-7 7 7-7 7" }]
@@ -100,59 +97,12 @@
     return svg;
   }
 
-  const ASSISTANTS = [
-    {
-      id: "health_info",
-      title: "Health Info",
-      subtitle: "Clear medical terms & lab basics",
-      color: "#38BDF8",
-      icon: "stethoscope",
-      chips: [
-        "What is blood pressure?",
-        "What does HbA1c mean?",
-        "LDL vs HDL cholesterol",
-        "When should I see a doctor?"
-      ]
-    },
-    {
-      id: "medicine_reminder",
-      title: "Medicine Helper",
-      subtitle: "Before/after food & habit tips",
-      color: "#10B981",
-      icon: "pill",
-      chips: [
-        "Before vs after food",
-        "What if I miss a dose?",
-        "Tips to remember pills",
-        "Storing medicines safely"
-      ]
-    },
-    {
-      id: "wellness_guide",
-      title: "Wellness Guide",
-      subtitle: "Walking, water, sleep & nutrition 40+",
-      color: "#F59E0B",
-      icon: "sun",
-      chips: [
-        "Daily walking goal after 40",
-        "How much water daily?",
-        "Better sleep habits",
-        "Balanced meal plate"
-      ]
-    },
-    {
-      id: "everyday_qa",
-      title: "Everyday Q&A",
-      subtitle: "Quick everyday wellness answers",
-      color: "#818CF8",
-      icon: "chat",
-      chips: [
-        "Gentle neck & back stretch",
-        "Feeling tired often",
-        "Healthy snack ideas",
-        "Eye strain relief"
-      ]
-    }
+  const STARTER_QUESTIONS = [
+    "Explain blood pressure numbers simply",
+    "What does 'take with food' mean?",
+    "Easy 20-minute daily walking routine",
+    "Simple ways to sleep deeper after 40",
+    "What is HbA1c used for?"
   ];
 
   const todayKey = () => {
@@ -172,17 +122,23 @@
     geminiApiKey: "",
     medicines: [],
     takenByDate: {},
-    chats: {
-      health_info: [],
-      medicine_reminder: [],
-      wellness_guide: [],
-      everyday_qa: []
-    }
+    messages: []
   });
+
+  function mergeLegacyChats(parsed) {
+    if (Array.isArray(parsed.messages)) return parsed.messages;
+    if (parsed.chats && typeof parsed.chats === "object") {
+      return Object.values(parsed.chats).flatMap((arr) => (Array.isArray(arr) ? arr : []));
+    }
+    return [];
+  }
 
   function loadState() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("hemia_web_pwa_v1");
+      const raw =
+        localStorage.getItem(STORAGE_KEY) ||
+        localStorage.getItem("hemia_web_pwa_v2") ||
+        localStorage.getItem("hemia_web_pwa_v1");
       if (!raw) return defaultState();
       const parsed = JSON.parse(raw);
       const base = defaultState();
@@ -201,10 +157,7 @@
         geminiApiKey: typeof parsed.geminiApiKey === "string" ? parsed.geminiApiKey.trim().slice(0, 160) : "",
         medicines: Array.isArray(parsed.medicines) ? parsed.medicines : [],
         takenByDate: parsed.takenByDate && typeof parsed.takenByDate === "object" ? parsed.takenByDate : {},
-        chats: {
-          ...base.chats,
-          ...(parsed.chats && typeof parsed.chats === "object" ? parsed.chats : {})
-        }
+        messages: mergeLegacyChats(parsed)
       };
     } catch {
       return defaultState();
@@ -213,7 +166,6 @@
 
   let state = loadState();
   let activeTab = "home";
-  let activeAssistantId = null;
   let isAiThinking = false;
   let isListening = false;
   let activeRecognition = null;
@@ -223,7 +175,6 @@
   const appRoot = document.getElementById("app");
   const modalRoot = document.getElementById("modal-root");
   const toastRoot = document.getElementById("toast-root");
-  const navPill = document.getElementById("nav-pill");
   const navWrap = document.querySelector(".bottom-nav-wrap");
 
   function resolvedTheme() {
@@ -391,32 +342,28 @@
     return state.aiMode === "online" && (/^https:\/\//i.test(state.aiProxyUrl) || state.geminiApiKey.length >= 16);
   }
 
-  function assistantSystemPrompt(assistantId) {
-    const roles = {
-      health_info: "You are HEMIA Health Info Assistant for adults aged 40+. Explain medical terms, symptoms, and lab values in warm, simple, clear language.",
-      medicine_reminder: "You are HEMIA Medicine Helper for adults aged 40+. Give practical reminders, habit tips, and general before/after food guidance.",
-      wellness_guide: "You are HEMIA Wellness Guide for adults aged 40+. Offer realistic tips on daily walking, hydration, sleep, and balanced nutrition.",
-      everyday_qa: "You are HEMIA Everyday Health Q&A for adults aged 40+. Give friendly, clear, practical answers to everyday wellness questions."
-    };
-    return `${roles[assistantId] || roles.everyday_qa} Keep replies concise (under 140 words), easy to read, and include a brief reminder to consult a qualified doctor when appropriate. Never diagnose or prescribe.`;
-  }
+  const UNIFIED_SYSTEM_PROMPT =
+    "You are HEMIA, one calm, warm, all-in-one AI health companion designed especially for adults aged 40+. " +
+    "You seamlessly cover Health Info (plain-language lab terms and symptoms), Medicine Guidance (before/with/after food timing and habit tips, never changing doses), " +
+    "Daily Wellness (walking, hydration, sleep, balanced meals), and Everyday Q&A. " +
+    "Keep replies concise (under 150 words), easy to read aloud, and remind users warmly to consult a qualified doctor for personal diagnosis or treatment.";
 
-  async function requestLiveAiReply(assistantId, history, userPrompt) {
-    const recent = history.slice(-6).map((m) => ({
+  async function requestLiveAiReply(history, userPrompt) {
+    const recent = history.slice(-8).map((m) => ({
       role: m.role === "user" ? "user" : "model",
       parts: [{ text: String(m.text || "").slice(0, 1000) }]
     }));
     const payload = {
-      systemInstruction: { parts: [{ text: assistantSystemPrompt(assistantId) }] },
+      systemInstruction: { parts: [{ text: UNIFIED_SYSTEM_PROMPT }] },
       contents: [...recent, { role: "user", parts: [{ text: userPrompt }] }],
-      generationConfig: { temperature: 0.6, maxOutputTokens: 360 }
+      generationConfig: { temperature: 0.6, maxOutputTokens: 380 }
     };
 
     if (/^https:\/\//i.test(state.aiProxyUrl)) {
       const res = await fetch(state.aiProxyUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ assistantId, message: userPrompt, history: recent })
+        body: JSON.stringify({ assistantId: "unified", message: userPrompt, history: recent })
       });
       if (!res.ok) throw new Error(`Proxy error (${res.status})`);
       const data = await res.json();
@@ -441,19 +388,19 @@
     return text;
   }
 
-  function generateReferenceReply(assistantId, query) {
+  function generateReferenceReply(query) {
     const q = query.toLowerCase();
     const rules = [
       { match: ["blood pressure", "bp"], text: "Blood pressure measures the force of blood pushing against artery walls as your heart pumps. For many adults, readings under 120/80 mmHg are considered normal, while consistently elevated readings (130/80 or higher) should be discussed with your doctor. Rest quietly for 5 minutes before measuring." },
       { match: ["hba1c", "a1c", "sugar", "diabetes"], text: "HbA1c reflects your average blood sugar level over the past 2–3 months. Many labs list below 5.7% as normal, 5.7%–6.4% as prediabetes, and 6.5% or higher as diabetes — your doctor will interpret your target based on your age and overall health." },
       { match: ["cholesterol", "ldl", "hdl"], text: "LDL is often called 'bad' cholesterol because excess amounts can build up in arteries. HDL is 'good' cholesterol that helps carry extra cholesterol away. Regular walking, fiber-rich foods, and limiting fried foods support healthier numbers." },
-      { match: ["before", "after food", "meal", "empty stomach"], text: "Some medicines absorb best on an empty stomach (typically 30–60 minutes before eating), while others are taken with or right after food to protect your stomach lining. Always check your prescription label or ask your pharmacist." },
+      { match: ["before", "after food", "with food", "meal", "empty stomach"], text: "Some medicines absorb best on an empty stomach (typically 30–60 minutes before eating), while others are taken with or right after food to protect your stomach lining. Always check your prescription label or ask your pharmacist." },
       { match: ["miss", "forgot", "skip"], text: "If you miss a dose, do NOT double up unless your doctor or pharmacist specifically tells you to. Check your leaflet or call your pharmacist for safe timing guidance." },
-      { match: ["remember", "habit", "store", "storing"], text: "Pair medicines with a daily anchor like brushing teeth or breakfast, and keep them in a cool, dry cabinet away from bathroom steam and direct sunlight. Use HEMIA's Schedule tab to check off each dose." },
+      { match: ["remember", "habit", "store", "storing"], text: "Pair medicines with a daily anchor like brushing teeth or breakfast, and keep them in a cool, dry cabinet away from bathroom steam and direct sunlight. Use HEMIA's Meds tab to check off each dose." },
       { match: ["walk", "exercise", "step"], text: "After 40, even a brisk 20–30 minute daily walk supports heart health, joint comfort, mood, and steady blood sugar. Break it into two shorter 10–15 minute walks if that feels easier." },
       { match: ["water", "hydrat"], text: "Many adults feel best drinking water steadily throughout the day (around 6–8 glasses, adjusting for hot weather, activity, and doctor guidance). Take a few sips with every medicine check-in." },
       { match: ["sleep", "insomnia", "rest"], text: "For deeper sleep after 40: keep a steady bedtime, dim screens 45 minutes before bed, limit late afternoon caffeine, and keep the room cool and quiet." },
-      { match: ["meal", "diet", "nutrition", "snack", "food"], text: "A simple balanced plate: half colorful vegetables or fruits, one quarter lean protein (dal, eggs, fish, beans, tofu), and one quarter whole grains. Smart snacks: unsalted nuts, yogurt, or sliced apple." },
+      { match: ["diet", "nutrition", "snack", "food"], text: "A simple balanced plate: half colorful vegetables or fruits, one quarter lean protein (dal, eggs, fish, beans, tofu), and one quarter whole grains. Smart snacks: unsalted nuts, yogurt, or sliced apple." },
       { match: ["stretch", "neck", "back", "eye", "tired", "fatigue"], text: "Try the 20-20-20 eye rule (every 20 minutes, look 20 feet away for 20 seconds) and gentle shoulder rolls. If tiredness lasts more than two weeks, ask your doctor about iron, vitamin B12, or thyroid checks." },
       { match: ["doctor", "emergency", "chest", "dizzy", "severe"], text: "Seek prompt medical care for chest pain, shortness of breath, sudden weakness or numbness, fainting, severe headache, or sudden confusion. Write down symptoms to share with a qualified doctor." }
     ];
@@ -461,41 +408,35 @@
     if (found) {
       return `${found.text}\n\n(Quick-reference guide — turn on Live Online AI in Settings for custom answers.)`;
     }
-    const fallbacks = {
-      health_info: "Try asking about blood pressure, HbA1c, cholesterol, or when to see a doctor — or enable Live Online AI in Settings for full live answers.",
-      medicine_reminder: "Add, edit, and check off daily medicines in the Schedule tab. Enable Live Online AI in Settings for live personalized tips.",
-      wellness_guide: "Small daily habits matter after 40! Ask about walking, water intake, sleep, or meals — or enable Live Online AI in Settings.",
-      everyday_qa: "Try a starter chip below, or enable Live Online AI in Settings for full live answers."
-    };
-    return fallbacks[assistantId] || fallbacks.everyday_qa;
+    return "Ask me about blood pressure, HbA1c, cholesterol, medicine timing, walking, sleep, or nutrition — or enable Live Online AI in Settings for full personalized answers.";
   }
 
   function makeDisclaimer(compact = false) {
     return el("div", { className: "disclaimer" }, [
-      iconSvg("shield", "ic-sm", "var(--accent-health-deep)"),
+      iconSvg("shield", "ic-sm", "var(--tertiary)"),
       el("span", { text: compact ? "Supports users — does not replace doctors or professional medical advice." : DISCLAIMER })
     ]);
   }
 
   function makeProgressRing(percent, taken, total) {
-    const r = 45;
+    const r = 44;
     const c = 2 * Math.PI * r;
     const offset = c * (1 - Math.max(0, Math.min(100, percent)) / 100);
     const svg = document.createElementNS(SVG_NS, "svg");
-    svg.setAttribute("width", "112");
-    svg.setAttribute("height", "112");
-    svg.setAttribute("viewBox", "0 0 112 112");
+    svg.setAttribute("width", "110");
+    svg.setAttribute("height", "110");
+    svg.setAttribute("viewBox", "0 0 110 110");
 
     const track = document.createElementNS(SVG_NS, "circle");
     track.setAttribute("class", "ring-track");
-    track.setAttribute("cx", "56");
-    track.setAttribute("cy", "56");
+    track.setAttribute("cx", "55");
+    track.setAttribute("cy", "55");
     track.setAttribute("r", String(r));
 
     const prog = document.createElementNS(SVG_NS, "circle");
     prog.setAttribute("class", "ring-progress");
-    prog.setAttribute("cx", "56");
-    prog.setAttribute("cy", "56");
+    prog.setAttribute("cx", "55");
+    prog.setAttribute("cy", "55");
     prog.setAttribute("r", String(r));
     prog.setAttribute("stroke-dasharray", String(c));
     prog.setAttribute("stroke-dashoffset", String(offset));
@@ -532,38 +473,38 @@
     });
 
     return el("div", { className: "stack" }, [
-      el("div", { className: "glass-card hero-frame accent-glow stagger", style: "--card-accent:#38BDF8;" }, [
-        el("img", { src: "./assets/welcome-hero.jpg", alt: "HEMIA calm translucent glass wellness illustration", className: "hero-img" })
+      el("div", { className: "card hero-frame stagger" }, [
+        el("img", { src: "./assets/welcome-hero.jpg", alt: "HEMIA calm health companion illustration", className: "hero-img" })
       ]),
       el("div", { className: "center-text stack-sm stagger stagger-1" }, [
-        el("h1", { text: "HEMIA", style: "font-size:2.3rem;" }),
+        el("h1", { text: "HEMIA", style: "font-size:2.2rem;" }),
         el("p", { className: "muted", text: "Your calm health & medicine companion, built for clarity after 40." })
       ]),
       el("div", { className: "feature-row stagger stagger-2" }, [
-        el("div", { className: "glass-card feature-chip accent-glow", style: "--card-accent:#10B981;" }, [
-          iconSvg("pill", "ic", "#10B981"),
+        el("div", { className: "card feature-chip" }, [
+          iconSvg("pill", "ic", "var(--primary)"),
           el("span", { text: "Daily Meds" })
         ]),
-        el("div", { className: "glass-card feature-chip accent-glow", style: "--card-accent:#38BDF8;" }, [
-          iconSvg("shield", "ic", "#38BDF8"),
+        el("div", { className: "card feature-chip" }, [
+          iconSvg("shield", "ic", "var(--tertiary)"),
           el("span", { text: "Clear Info" })
         ]),
-        el("div", { className: "glass-card feature-chip accent-glow", style: "--card-accent:#F59E0B;" }, [
-          iconSvg("sparkles", "ic", "#F59E0B"),
-          el("span", { text: "4 AI Guides" })
+        el("div", { className: "card feature-chip" }, [
+          iconSvg("sparkles", "ic", "var(--secondary)"),
+          el("span", { text: "1 AI Helper" })
         ])
       ]),
-      el("div", { className: "glass-card accent-glow stack-sm stagger stagger-3", style: "--card-accent:#10B981;" }, [
+      el("div", { className: "card featured stack-sm stagger stagger-2" }, [
         el("h3", { text: "How should we greet you?" }),
         el("div", { className: "field" }, nameInput)
       ]),
       el("div", { className: "stagger stagger-3" }, makeDisclaimer(false)),
       el("button", {
         type: "button",
-        className: "pill-btn full stagger stagger-4",
+        className: "btn full stagger stagger-3",
         onClick: finish
       }, [
-        iconSvg("arrowRight", "ic-sm", "#ffffff"),
+        iconSvg("arrowRight", "ic-sm", "currentColor"),
         el("span", { text: "Continue to HEMIA" })
       ])
     ]);
@@ -577,30 +518,8 @@
     const nextMed = meds.find((m) => !taken.has(m.id)) || meds[0] || null;
     const isDarkNow = resolvedTheme() === "dark";
 
-    const grid = el("div", { className: "assistant-grid stagger stagger-3" });
-    ASSISTANTS.forEach((a) => {
-      grid.appendChild(
-        el(
-          "button",
-          {
-            type: "button",
-            className: "glass-card interactive accent-glow assistant-tile",
-            style: `--card-accent:${a.color}; text-align:left;`,
-            onClick: () => openAssistant(a.id)
-          },
-          [
-            el("div", { className: "ai-orb sm", style: `--orb-color:${a.color};` }, iconSvg(a.icon, "ic-sm", "#ffffff")),
-            el("div", { className: "stack-sm", style: "gap:3px;" }, [
-              el("h3", { text: a.title }),
-              el("p", { className: "subtle", text: a.subtitle })
-            ])
-          ]
-        )
-      );
-    });
-
     const nextCard = nextMed
-      ? el("div", { className: "glass-card accent-glow stagger stagger-2", style: "--card-accent:#10B981;" }, [
+      ? el("div", { className: "card stagger stagger-2" }, [
           el("div", { className: "row-between" }, [
             el("div", { className: "grow" }, [
               el("p", { className: "subtle", text: taken.has(nextMed.id) ? "All caught up for today" : "Next reminder" }),
@@ -615,15 +534,41 @@
             }, iconSvg("check", "ic", "currentColor"))
           ])
         ])
-      : el("div", { className: "glass-card interactive accent-glow stagger stagger-2", style: "--card-accent:#10B981;", onClick: () => openMedModal(null) }, [
+      : el("div", { className: "card interactive stagger stagger-2", onClick: () => openMedModal(null) }, [
           el("div", { className: "row-between" }, [
             el("div", { className: "grow" }, [
               el("h3", { text: "Add your first medicine" }),
               el("p", { className: "subtle", text: "Track daily doses and meal instructions privately on this device." })
             ]),
-            el("span", { className: "icon-btn", "aria-hidden": "true" }, iconSvg("plus", "ic", "var(--accent-meds)"))
+            el("span", { className: "icon-btn", "aria-hidden": "true" }, iconSvg("plus", "ic", "var(--primary)"))
           ])
         ]);
+
+    const unifiedAssistantCard = el("div", { className: "card featured interactive stack stagger stagger-3", onClick: () => switchTab("assistant") }, [
+      el("div", { className: "row" }, [
+        el("div", { className: "assistant-badge" }, iconSvg("stethoscope", "ic", "currentColor")),
+        el("div", { className: "grow" }, [
+          el("h2", { text: "HEMIA Assistant" }),
+          el("p", { className: "muted", text: "One calm chat for lab terms, medicine timing, daily wellness & everyday questions." })
+        ])
+      ]),
+      el("div", { className: "topic-row" }, [
+        el("div", { className: "topic-pill", text: "Health Info" }),
+        el("div", { className: "topic-pill", text: "Medicines" }),
+        el("div", { className: "topic-pill", text: "Wellness" })
+      ]),
+      el("button", {
+        type: "button",
+        className: "btn full",
+        onClick: (e) => {
+          e.stopPropagation();
+          switchTab("assistant");
+        }
+      }, [
+        iconSvg("chevronRight", "ic-sm", "currentColor"),
+        el("span", { text: "Ask HEMIA" })
+      ])
+    ]);
 
     return el("div", { className: "stack" }, [
       el("div", { className: "row-between stagger" }, [
@@ -643,11 +588,11 @@
           }
         }, iconSvg(isDarkNow ? "sun" : "moon", "ic", "currentColor"))
       ]),
-      el("div", { className: "glass-card accent-glow stagger stagger-1", style: "--card-accent:#10B981;" }, [
+      el("div", { className: "card featured stagger stagger-1" }, [
         el("div", { className: "row" }, [
           makeProgressRing(pct, takenCount, meds.length),
           el("div", { className: "stack-sm grow" }, [
-            el("h2", { text: "Today's Progress" }),
+            el("h2", { text: "Today's Medicines" }),
             el("p", {
               className: "muted",
               text: meds.length === 0
@@ -658,7 +603,7 @@
             }),
             el("button", {
               type: "button",
-              className: "pill-btn secondary",
+              className: "btn secondary",
               style: "min-height:44px; width:fit-content; padding:0 16px;",
               text: "Open Schedule",
               onClick: () => switchTab("schedule")
@@ -667,9 +612,9 @@
         ])
       ]),
       nextCard,
-      el("p", { className: "section-title stagger stagger-3", text: "Your 4 AI Assistants" }),
-      grid,
-      el("div", { className: "stagger stagger-4" }, makeDisclaimer(true))
+      el("p", { className: "section-title stagger stagger-3", text: "Your Health Assistant" }),
+      unifiedAssistantCard,
+      el("div", { className: "stagger stagger-3" }, makeDisclaimer(true))
     ]);
   }
 
@@ -680,23 +625,23 @@
 
     if (meds.length === 0) {
       list.appendChild(
-        el("div", { className: "glass-card stagger center-text", style: "padding:26px 20px;" }, [
+        el("div", { className: "card stagger center-text", style: "padding:26px 20px;" }, [
           el("img", { src: "./assets/empty-meds.jpg", alt: "No medicines scheduled illustration", className: "empty-art" }),
           el("h2", { text: "No medicines scheduled" }),
           el("p", { className: "muted", text: "Add your daily medicines with dose time and food notes. Saved locally on this device.", style: "margin-top:6px;" }),
           el("button", {
             type: "button",
-            className: "pill-btn",
+            className: "btn",
             style: "margin-top:16px;",
             onClick: () => openMedModal(null)
-          }, [iconSvg("plus", "ic-sm", "#ffffff"), el("span", { text: "Add Medicine" })])
+          }, [iconSvg("plus", "ic-sm", "currentColor"), el("span", { text: "Add Medicine" })])
         ])
       );
     } else {
       meds.forEach((m, idx) => {
         const isTaken = taken.has(m.id);
         list.appendChild(
-          el("div", { className: `glass-card accent-glow stagger stagger-${Math.min(4, idx + 1)}`, style: "--card-accent:#10B981;" }, [
+          el("div", { className: `card stagger stagger-${Math.min(3, idx + 1)}` }, [
             el("div", { className: "med-item" }, [
               el("button", {
                 type: "button",
@@ -729,68 +674,32 @@
         ]),
         el("button", {
           type: "button",
-          className: "pill-btn",
+          className: "btn",
           style: "min-height:48px; padding:0 18px;",
           onClick: () => openMedModal(null)
-        }, [iconSvg("plus", "ic-sm", "#ffffff"), el("span", { text: "Add" })])
+        }, [iconSvg("plus", "ic-sm", "currentColor"), el("span", { text: "Add" })])
       ]),
       list
     ]);
   }
 
-  function renderAssistantsHub() {
-    const cards = ASSISTANTS.map((a, idx) => {
-      const count = (state.chats[a.id] || []).length;
-      return el(
-        "button",
-        {
-          type: "button",
-          className: `glass-card interactive accent-glow stagger stagger-${idx + 1}`,
-          style: `--card-accent:${a.color}; width:100%; text-align:left;`,
-          onClick: () => openAssistant(a.id)
-        },
-        [
-          el("div", { className: "row" }, [
-            el("div", { className: "ai-orb", style: `--orb-color:${a.color};` }, iconSvg(a.icon, "ic", "#ffffff")),
-            el("div", { className: "grow" }, [
-              el("h2", { text: a.title }),
-              el("p", { className: "muted", text: a.subtitle }),
-              count > 0 ? el("p", { className: "subtle", text: `${count} saved message(s)` }) : null
-            ]),
-            iconSvg("chevronRight", "ic", "var(--ink-3)")
-          ])
-        ]
-      );
-    });
-
-    return el("div", { className: "stack" }, [
-      el("div", {}, [
-        el("h1", { text: "AI Health Hub" }),
-        el("p", { className: "muted", text: "Talk or type with any assistant for clear guidance." })
-      ]),
-      makeDisclaimer(true),
-      ...cards
-    ]);
-  }
-
-  function renderChat(assistantId) {
-    const a = ASSISTANTS.find((item) => item.id === assistantId) || ASSISTANTS[0];
-    const history = state.chats[a.id] || [];
+  function renderUnifiedChat() {
+    const history = state.messages || [];
     const messagesBox = el("div", { className: "chat-messages" });
 
     if (history.length === 0) {
       messagesBox.appendChild(
-        el("div", { className: "glass-card accent-glow center-text", style: `--card-accent:${a.color}; padding:22px;` }, [
-          el("div", { className: "ai-orb lg", style: `--orb-color:${a.color}; margin:0 auto 12px;` }, iconSvg(a.icon, "ic", "#ffffff")),
-          el("h2", { text: `Ask ${a.title}` }),
-          el("p", { className: "muted", text: "Tap the mic to speak, pick a starter question below, or type in plain language.", style: "margin-top:6px;" })
+        el("div", { className: "card featured center-text", style: "padding:22px;" }, [
+          el("div", { className: "assistant-badge lg active", style: "margin:0 auto 12px;" }, iconSvg("stethoscope", "ic", "currentColor")),
+          el("h2", { text: "Ask HEMIA Assistant" }),
+          el("p", { className: "muted", text: "One calm assistant for health terms, medicine timing, daily wellness & everyday questions. Tap the mic or type below.", style: "margin-top:6px;" })
         ])
       );
     } else {
       history.forEach((msg, idx) => {
         const isSpeakingThis = speakingIndex === idx;
         messagesBox.appendChild(
-          el("div", { className: `bubble ${msg.role}`, style: `--chat-accent:${a.color};` }, [
+          el("div", { className: `bubble ${msg.role}` }, [
             el("div", { text: msg.text }),
             msg.role === "model"
               ? el("button", {
@@ -811,43 +720,38 @@
       messagesBox.appendChild(el("div", { className: "bubble model", text: "Preparing a clear answer…" }));
     }
 
-    const chips = el("div", { className: "chips-row", style: `--chat-accent:${a.color};` });
-    a.chips.forEach((label) => {
+    const chips = el("div", { className: "chips-row" });
+    STARTER_QUESTIONS.forEach((label) => {
       chips.appendChild(
-        el("button", { type: "button", className: "chip", text: label, onClick: () => sendChat(a.id, label) })
+        el("button", { type: "button", className: "chip", text: label, onClick: () => sendChat(label) })
       );
     });
 
     const input = el("input", {
       type: "text",
-      placeholder: `Ask ${a.title}...`,
+      placeholder: "Ask about health, medicines, or wellness…",
       maxlength: "500",
-      "aria-label": `Ask ${a.title}`
+      "aria-label": "Ask HEMIA Assistant"
     });
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && input.value.trim()) {
         const txt = input.value.trim();
         input.value = "";
-        sendChat(a.id, txt);
+        sendChat(txt);
       }
     });
 
-    return el("div", { className: "stack", style: `--active-accent:${a.color}; --chat-accent:${a.color};` }, [
+    return el("div", { className: "stack" }, [
       el("div", { className: "row" }, [
         el("button", {
           type: "button",
           className: "icon-btn",
-          "aria-label": "Back",
-          onClick: () => {
-            stopListening();
-            stopSpeaking();
-            activeAssistantId = null;
-            render();
-          }
+          "aria-label": "Back to Home",
+          onClick: () => switchTab("home")
         }, iconSvg("back", "ic", "currentColor")),
-        el("div", { className: "ai-orb sm", style: `--orb-color:${a.color};` }, iconSvg(a.icon, "ic-sm", "#ffffff")),
+        el("div", { className: `assistant-badge sm ${isAiThinking || isListening ? "active" : ""}` }, iconSvg("stethoscope", "ic-sm", "currentColor")),
         el("div", { className: "grow" }, [
-          el("h2", { text: a.title }),
+          el("h2", { text: "HEMIA Assistant" }),
           el("p", {
             className: "subtle",
             text: isListening
@@ -866,7 +770,7 @@
               "aria-label": "Clear chat",
               onClick: () => {
                 stopSpeaking();
-                state.chats[a.id] = [];
+                state.messages = [];
                 saveState();
                 render();
                 showToast("Chat cleared");
@@ -875,17 +779,26 @@
           : null
       ]),
       makeDisclaimer(true),
+      el("button", {
+        type: "button",
+        className: "chip",
+        style: "width:fit-content; margin:0 auto; display:inline-flex; align-items:center; gap:8px;",
+        onClick: () => switchTab("schedule")
+      }, [
+        iconSvg("calendar", "ic-sm", "var(--primary)"),
+        el("span", { text: "Open Medicine Schedule" })
+      ]),
       messagesBox,
       isListening
-        ? el("div", { className: "glass-card accent-glow voice-card", style: `--card-accent:${a.color};` }, [
-            el("div", { className: "voice-pulse" }, iconSvg("mic", "ic", a.color)),
+        ? el("div", { className: "card featured voice-card" }, [
+            el("div", { className: "voice-pulse" }, iconSvg("mic", "ic", "currentColor")),
             el("div", { className: "grow" }, [
               el("h3", { text: "Listening… speak naturally" }),
               el("p", { className: "subtle", text: "Tap Stop when finished." })
             ]),
             el("button", {
               type: "button",
-              className: "pill-btn secondary",
+              className: "btn secondary",
               style: "min-height:42px; padding:0 14px;",
               text: "Stop",
               onClick: stopListening
@@ -896,36 +809,36 @@
         el("button", {
           type: "button",
           className: "icon-btn",
-          style: `background:color-mix(in srgb, ${a.color} 16%, transparent); border:none; color:${a.color};`,
+          style: "background:var(--primary-container); border:none; color:var(--on-primary-container);",
           "aria-label": isListening ? "Stop listening" : "Speak your question",
           onClick: () => {
             if (isListening) stopListening();
-            else startVoiceInput((spoken) => sendChat(a.id, spoken));
+            else startVoiceInput((spoken) => sendChat(spoken));
           }
         }, iconSvg(isListening ? "stop" : "mic", "ic-sm", "currentColor")),
         input,
         el("button", {
           type: "button",
           className: "icon-btn",
-          style: `background:${a.color}; color:#fff; border:none;`,
+          style: "background:var(--primary); color:var(--on-primary); border:none;",
           "aria-label": "Send message",
           onClick: () => {
             if (!input.value.trim()) return;
             const txt = input.value.trim();
             input.value = "";
-            sendChat(a.id, txt);
+            sendChat(txt);
           }
-        }, iconSvg("send", "ic-sm", "#ffffff"))
+        }, iconSvg("send", "ic-sm", "currentColor"))
       ])
     ]);
   }
 
-  async function sendChat(assistantId, rawText) {
+  async function sendChat(rawText) {
     const clean = String(rawText || "").trim().slice(0, 500);
     if (!clean || isAiThinking) return;
-    if (!Array.isArray(state.chats[assistantId])) state.chats[assistantId] = [];
-    const prior = [...state.chats[assistantId]];
-    state.chats[assistantId].push({ role: "user", text: clean });
+    if (!Array.isArray(state.messages)) state.messages = [];
+    const prior = [...state.messages];
+    state.messages.push({ role: "user", text: clean });
     saveState();
 
     if (isLiveAiConfigured()) {
@@ -933,13 +846,13 @@
       render();
       window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
       try {
-        const liveReply = await requestLiveAiReply(assistantId, prior, clean);
-        state.chats[assistantId].push({ role: "model", text: liveReply });
+        const liveReply = await requestLiveAiReply(prior, clean);
+        state.messages.push({ role: "model", text: liveReply });
         saveState();
         isAiThinking = false;
         render();
         window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
-        if (state.autoSpeak) toggleSpeak(state.chats[assistantId].length - 1, liveReply);
+        if (state.autoSpeak) toggleSpeak(state.messages.length - 1, liveReply);
         return;
       } catch {
         isAiThinking = false;
@@ -947,19 +860,12 @@
       }
     }
 
-    const reply = generateReferenceReply(assistantId, clean);
-    state.chats[assistantId].push({ role: "model", text: reply });
+    const reply = generateReferenceReply(clean);
+    state.messages.push({ role: "model", text: reply });
     saveState();
     render();
     window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
-    if (state.autoSpeak) toggleSpeak(state.chats[assistantId].length - 1, reply);
-  }
-
-  function openAssistant(id) {
-    activeAssistantId = id;
-    activeTab = "assistants";
-    render();
-    window.scrollTo({ top: 0 });
+    if (state.autoSpeak) toggleSpeak(state.messages.length - 1, reply);
   }
 
   function buildOnlineConfigFields() {
@@ -985,7 +891,7 @@
       el("div", { className: "field" }, [el("label", { text: "Or Custom HTTPS Proxy URL (optional)" }), proxyInput]),
       el("button", {
         type: "button",
-        className: "pill-btn full",
+        className: "btn full",
         text: "Save Online AI Settings",
         onClick: () => {
           const rawProxy = proxyInput.value.trim().slice(0, 300);
@@ -1015,15 +921,15 @@
     return el("div", { className: "stack" }, [
       el("div", {}, [
         el("h1", { text: "Settings" }),
-        el("p", { className: "muted", text: "Personalize readability, glass lighting, and AI mode." })
+        el("p", { className: "muted", text: "Personalize readability, theme, and AI mode." })
       ]),
-      el("div", { className: "glass-card stack-sm" }, [
+      el("div", { className: "card stack-sm" }, [
         el("h3", { text: "Your Name" }),
         el("div", { className: "row" }, [
           el("div", { className: "field grow" }, nameInput),
           el("button", {
             type: "button",
-            className: "pill-btn",
+            className: "btn",
             text: "Save",
             onClick: () => {
               state.name = (nameInput.value.trim() || "Friend").slice(0, 60);
@@ -1034,12 +940,12 @@
           })
         ])
       ]),
-      el("div", { className: "glass-card stack-sm" }, [
-        el("h3", { text: "Liquid Glass Theme" }),
+      el("div", { className: "card stack-sm" }, [
+        el("h3", { text: "App Theme" }),
         el("div", { className: "segmented-3" }, [
           ["system", "System"],
-          ["light", "Pearl Glass"],
-          ["dark", "Midnight"]
+          ["light", "Warm Light"],
+          ["dark", "Deep Dark"]
         ].map(([mode, label]) =>
           el("button", {
             type: "button",
@@ -1054,7 +960,7 @@
           })
         ))
       ]),
-      el("div", { className: "glass-card stack-sm" }, [
+      el("div", { className: "card stack-sm" }, [
         el("h3", { text: "Text Size" }),
         el("div", { className: "segmented" }, [
           el("button", {
@@ -1081,10 +987,10 @@
           })
         ])
       ]),
-      el("div", { className: "glass-card row-between" }, [
+      el("div", { className: "card row-between" }, [
         el("div", { className: "grow" }, [
           el("h3", { text: "Reduced Motion" }),
-          el("p", { className: "subtle", text: "Pause background aura drift and soften bounce effects." })
+          el("p", { className: "subtle", text: "Minimize animations and transitions across screens." })
         ]),
         el("button", {
           type: "button",
@@ -1099,7 +1005,7 @@
           }
         })
       ]),
-      el("div", { className: "glass-card row-between" }, [
+      el("div", { className: "card row-between" }, [
         el("div", { className: "grow" }, [
           el("h3", { text: "Read AI Replies Aloud" }),
           el("p", { className: "subtle", text: "Automatically speak assistant answers at a calm pace." })
@@ -1117,12 +1023,12 @@
           }
         })
       ]),
-      el("div", { className: "glass-card stack-sm" }, [
+      el("div", { className: "card stack-sm" }, [
         el("h3", { text: "Online Live AI (Optional)" }),
         el("p", {
           className: "subtle",
           text: isLiveAiConfigured()
-            ? "Connected — your 4 assistants answer live online."
+            ? "Connected — HEMIA Assistant answers live online."
             : "Add your personal Gemini API key or an HTTPS proxy URL for live answers."
         }),
         el("div", { className: "segmented" }, [
@@ -1144,10 +1050,11 @@
       makeDisclaimer(false),
       el("button", {
         type: "button",
-        className: "pill-btn danger full",
+        className: "btn danger full",
         text: "Reset Local Browser Data",
         onClick: () => {
           localStorage.removeItem(STORAGE_KEY);
+          localStorage.removeItem("hemia_web_pwa_v2");
           localStorage.removeItem("hemia_web_pwa_v1");
           state = defaultState();
           applyPreferences();
@@ -1176,7 +1083,7 @@
       modalRoot.classList.add("hidden");
     };
 
-    const sheet = el("div", { className: "glass-card modal-sheet stack" }, [
+    const sheet = el("div", { className: "card modal-sheet stack" }, [
       el("div", { className: "row-between" }, [
         el("h2", { text: isEdit ? "Edit Medicine" : "Add Medicine" }),
         el("button", { type: "button", className: "icon-btn", "aria-label": "Close", onClick: closeModal }, iconSvg("close", "ic-sm", "currentColor"))
@@ -1192,7 +1099,7 @@
         isEdit
           ? el("button", {
               type: "button",
-              className: "pill-btn danger",
+              className: "btn danger",
               text: "Delete",
               onClick: () => {
                 state.medicines = state.medicines.filter((m) => m.id !== existing.id);
@@ -1205,7 +1112,7 @@
           : null,
         el("button", {
           type: "button",
-          className: "pill-btn grow",
+          className: "btn grow",
           text: isEdit ? "Save Changes" : "Save Medicine",
           onClick: () => {
             const name = nameEl.value.trim().slice(0, 80);
@@ -1241,7 +1148,6 @@
 
   function switchTab(tab) {
     activeTab = tab;
-    activeAssistantId = null;
     stopListening();
     stopSpeaking();
     render();
@@ -1249,13 +1155,10 @@
   }
 
   function updateNav() {
-    const order = ["home", "schedule", "assistants", "settings"];
-    const idx = Math.max(0, order.indexOf(activeTab));
-    navPill.style.transform = `translate3d(${idx * 100}%, 0, 0)`;
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.getAttribute("data-tab") === activeTab);
     });
-    navWrap.classList.toggle("hidden", !state.onboardingCompleted || Boolean(activeAssistantId));
+    navWrap.classList.toggle("hidden", !state.onboardingCompleted || activeTab === "assistant");
   }
 
   function render() {
@@ -1264,12 +1167,10 @@
     appRoot.textContent = "";
     if (!state.onboardingCompleted) {
       appRoot.appendChild(renderOnboarding());
-    } else if (activeAssistantId) {
-      appRoot.appendChild(renderChat(activeAssistantId));
     } else if (activeTab === "schedule") {
       appRoot.appendChild(renderSchedule());
-    } else if (activeTab === "assistants") {
-      appRoot.appendChild(renderAssistantsHub());
+    } else if (activeTab === "assistant") {
+      appRoot.appendChild(renderUnifiedChat());
     } else if (activeTab === "settings") {
       appRoot.appendChild(renderSettings());
     } else {

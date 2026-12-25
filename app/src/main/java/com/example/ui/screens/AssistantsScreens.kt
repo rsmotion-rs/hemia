@@ -363,8 +363,8 @@ fun AssistantChatScreen(
                 )
             }
 
-            // Quick jump to schedule for Medicine Helper assistant
-            if (type == AssistantType.MEDICINE_REMINDER) {
+            // Quick jump to schedule inside the unified assistant chat
+            if (type == AssistantType.UNIFIED || type == AssistantType.MEDICINE_REMINDER) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -913,7 +913,7 @@ private fun ChatBubbleItem(
                     .clip(bubbleShape)
                     .background(
                         if (isUser) {
-                            accent.copy(alpha = if (glass.isDark) 0.28f else 0.22f)
+                            MaterialTheme.colorScheme.primaryContainer
                         } else {
                             glass.cardFillStrong
                         }
@@ -923,9 +923,9 @@ private fun ChatBubbleItem(
                         color = if (isSpeaking) {
                             accessibleAccent
                         } else if (isUser) {
-                            accent.copy(alpha = if (glass.isDark) 0.55f else 0.52f)
+                            accessibleAccent.copy(alpha = 0.45f)
                         } else {
-                            glass.borderHighlight.copy(alpha = 0.72f)
+                            glass.borderHighlight
                         },
                         shape = bubbleShape,
                     )

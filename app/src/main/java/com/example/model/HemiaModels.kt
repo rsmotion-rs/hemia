@@ -14,8 +14,8 @@ const val HEMIA_DISCLAIMER_TEXT =
 @Immutable
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
-    LIGHT("Pearl Glass"),
-    DARK("Midnight Glass");
+    LIGHT("Warm Light"),
+    DARK("Deep Dark");
 
     companion object {
         fun fromRaw(raw: String?): ThemeMode =
@@ -92,19 +92,23 @@ enum class AssistantType(
         ),
     ),
     EVERYDAY_QA(
-        title = "Everyday Q&A",
-        shortTitle = "Quick Q&A",
-        subtitle = "Friendly answers to everyday questions",
-        placeholderHint = "Ask any everyday health question…",
+        title = "HEMIA Assistant",
+        shortTitle = "HEMIA AI",
+        subtitle = "Health info · Medicines · Wellness · Everyday Q&A",
+        placeholderHint = "Ask about health, medicines, or wellness…",
         starterQuestions = listOf(
-            "How to reduce eye strain from screens",
-            "Is afternoon caffeine affecting my sleep?",
-            "Gentle stretches for lower back comfort",
-            "Questions to ask at my annual checkup",
+            "Explain blood pressure numbers simply",
+            "What does 'take with food' mean?",
+            "Easy 20-minute daily walking routine",
+            "Simple ways to sleep deeper after 40",
+            "What is HbA1c used for?",
         ),
     );
 
     companion object {
+        /** Single unified assistant key compatible with existing Firestore rules. */
+        val UNIFIED: AssistantType = EVERYDAY_QA
+
         fun fromRaw(raw: String?): AssistantType =
             entries.firstOrNull { it.name == raw } ?: EVERYDAY_QA
     }

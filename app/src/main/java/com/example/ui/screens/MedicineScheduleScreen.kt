@@ -505,7 +505,7 @@ fun MedicineEditorBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = if (glass.isDark) Color(0xFF0E1B2B) else Color(0xFFF7FBFE),
+        containerColor = if (glass.isDark) Color(0xFF18221F) else Color(0xFFF7F5F0),
         contentColor = glass.ink,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     ) {

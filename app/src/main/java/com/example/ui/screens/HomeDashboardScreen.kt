@@ -52,6 +52,7 @@ import com.example.model.MedicineItem
 import com.example.ui.components.AnimatedDoseProgressRing
 import com.example.ui.components.GlassPillButton
 import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.MedicalDisclaimerBanner
 import com.example.ui.theme.AccentMedicine
 import com.example.ui.theme.LocalHemiaGlass
 import com.example.ui.theme.LocalReducedMotion
@@ -376,150 +377,142 @@ fun HomeDashboardScreen(
                 }
             }
 
-            // Section Title for 4 AI Assistants
+            // Unified Single HEMIA AI Assistant Card
             item(key = "ai_section_title") {
                 Text(
-                    text = "Your 4 AI Assistants",
+                    text = "Your Health Assistant",
                     style = MaterialTheme.typography.titleLarge,
                     color = glass.ink,
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
 
-            // 2x2 Interactive Liquid Glass Assistant Cards
-            item(key = "ai_grid_row_1") {
+            item(key = "unified_ai_card") {
                 AnimatedVisibility(
                     visible = showAssistants,
                     enter = fadeIn() + slideInVertically(
                         animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessLow,
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
                         )
-                    ) { it / 3 },
+                    ) { it / 4 },
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        AssistantGlassGridCard(
-                            type = AssistantType.HEALTH_INFO,
-                            onClick = { onOpenAssistant(AssistantType.HEALTH_INFO) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("assistant_card_health_info"),
-                        )
-                        AssistantGlassGridCard(
-                            type = AssistantType.MEDICINE_REMINDER,
-                            onClick = { onOpenAssistant(AssistantType.MEDICINE_REMINDER) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("assistant_card_medicine"),
-                        )
-                    }
+                    UnifiedAssistantCard(
+                        onClick = { onOpenAssistant(AssistantType.UNIFIED) },
+                        modifier = Modifier.testTag("assistant_card_unified"),
+                    )
                 }
             }
 
-            item(key = "ai_grid_row_2") {
-                AnimatedVisibility(
-                    visible = showAssistants,
-                    enter = fadeIn() + slideInVertically(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessLow,
-                        )
-                    ) { it / 2 },
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        AssistantGlassGridCard(
-                            type = AssistantType.WELLNESS_GUIDE,
-                            onClick = { onOpenAssistant(AssistantType.WELLNESS_GUIDE) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("assistant_card_wellness"),
-                        )
-                        AssistantGlassGridCard(
-                            type = AssistantType.EVERYDAY_QA,
-                            onClick = { onOpenAssistant(AssistantType.EVERYDAY_QA) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("assistant_card_qa"),
-                        )
-                    }
-                }
+            item(key = "home_disclaimer") {
+                MedicalDisclaimerBanner(compact = true)
             }
         }
     }
 }
 
 @Composable
-private fun AssistantGlassGridCard(
-    type: AssistantType,
+private fun UnifiedAssistantCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalHemiaGlass.current
-    val accent = type.accentColor()
-    val accessibleAccent = type.accessibleAccent(glass.isDark)
+    val palette = LocalHemiaGlass.current
+    val unified = AssistantType.UNIFIED
+    val accessibleAccent = unified.accessibleAccent(palette.isDark)
 
     LiquidGlassCard(
-        modifier = modifier,
-        cornerRadius = 26.dp,
-        accentGlow = accent,
-        contentPadding = PaddingValues(16.dp),
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = 22.dp,
+        strongFill = true,
+        contentPadding = PaddingValues(20.dp),
         onClick = onClick,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(52.dp)
                         .clip(CircleShape)
-                        .background(accent.copy(alpha = if (glass.isDark) 0.24f else 0.18f))
-                        .border(1.dp, accent.copy(alpha = 0.55f), CircleShape),
+                        .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = type.iconVector(),
-                        contentDescription = type.title,
-                        tint = accessibleAccent,
-                        modifier = Modifier.size(24.dp),
+                        imageVector = unified.iconVector(),
+                        contentDescription = unified.title,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(26.dp),
                     )
                 }
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = glass.inkMuted,
-                    modifier = Modifier.size(20.dp),
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = unified.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.ink,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "One calm chat for lab terms, medicine timing, daily wellness & everyday questions.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.inkSecondary,
+                    )
+                }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = type.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = glass.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = type.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = glass.inkSecondary,
-                    minLines = 2,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TopicBadge(label = "Health Info", modifier = Modifier.weight(1f))
+                TopicBadge(label = "Medicines", modifier = Modifier.weight(1f))
+                TopicBadge(label = "Wellness", modifier = Modifier.weight(1f))
             }
+
+            GlassPillButton(
+                text = "Ask HEMIA",
+                leadingIcon = Icons.Rounded.ChevronRight,
+                onClick = onClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_ask_hemia_button"),
+            )
+
+            Text(
+                text = "Type or tap the mic inside chat to talk & listen aloud.",
+                style = MaterialTheme.typography.bodySmall,
+                color = accessibleAccent,
+            )
         }
+    }
+}
+
+@Composable
+private fun TopicBadge(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalHemiaGlass.current
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(palette.cardFillSubtle)
+            .border(1.dp, palette.borderHighlight, CircleShape)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.inkSecondary,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

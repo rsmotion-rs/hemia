@@ -1,10 +1,8 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -20,7 +18,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,7 +29,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,17 +36,19 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Medication
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Medication
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -59,7 +57,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -77,18 +74,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.model.BottomTab
 import com.example.model.HEMIA_DISCLAIMER_TEXT
-import com.example.ui.theme.AccentMedicine
+import com.example.ui.theme.BrandTeal
+import com.example.ui.theme.BrandTealLight
 import com.example.ui.theme.LocalHemiaGlass
 import com.example.ui.theme.LocalReducedMotion
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
- * Living ambient gradient mesh ("fluid aura") that drifts gently at very low CPU/GPU cost.
- * Uses draw-phase-only animation state reads (zero per-frame recompositions) and multi-stop
- * Gaussian-feathered radial gradients instead of a full-screen RenderEffect blur pass,
- * eliminating first-frame SurfaceSyncGroup stalls while staying locked at 60fps+.
+ * Clean, calm editorial background with a subtle top tonal wash—no heavy blur or drifting blobs.
  */
 @Composable
 fun FluidAuraBackground(
@@ -96,138 +88,41 @@ fun FluidAuraBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val glass = LocalHemiaGlass.current
-    val reducedMotion = LocalReducedMotion.current
-
-    val phaseState = if (reducedMotion) {
-        remember { androidx.compose.runtime.mutableFloatStateOf(0.25f) }
-    } else {
-        val transition = rememberInfiniteTransition(label = "fluid_aura")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 22_000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "aura_phase",
-        )
-    }
-
-    val primaryGlow = accentOverride?.copy(alpha = if (glass.isDark) 0.30f else 0.36f)
-        ?: glass.auraPrimary
-    val secondaryGlow = glass.auraSecondary
-    val tertiaryGlow = glass.auraTertiary
-    val alphaScale = if (glass.isDark) 0.72f else 0.90f
-
-    val glow1Stops = remember(primaryGlow, alphaScale) {
-        val a = primaryGlow.alpha * alphaScale
-        listOf(
-            0f to primaryGlow.copy(alpha = a),
-            0.38f to primaryGlow.copy(alpha = a * 0.54f),
-            0.72f to primaryGlow.copy(alpha = a * 0.16f),
-            1f to Color.Transparent,
-        ).toTypedArray()
-    }
-    val glow2Stops = remember(secondaryGlow, alphaScale) {
-        val a = secondaryGlow.alpha * alphaScale
-        listOf(
-            0f to secondaryGlow.copy(alpha = a),
-            0.38f to secondaryGlow.copy(alpha = a * 0.54f),
-            0.72f to secondaryGlow.copy(alpha = a * 0.16f),
-            1f to Color.Transparent,
-        ).toTypedArray()
-    }
-    val glow3Stops = remember(tertiaryGlow, alphaScale) {
-        val a = tertiaryGlow.alpha * alphaScale
-        listOf(
-            0f to tertiaryGlow.copy(alpha = a),
-            0.38f to tertiaryGlow.copy(alpha = a * 0.52f),
-            0.72f to tertiaryGlow.copy(alpha = a * 0.15f),
-            1f to Color.Transparent,
-        ).toTypedArray()
-    }
+    val palette = LocalHemiaGlass.current
+    val topWash = accentOverride?.copy(alpha = if (palette.isDark) 0.08f else 0.06f)
+        ?: palette.auraPrimary.copy(alpha = if (palette.isDark) 0.55f else 0.65f)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(glass.baseBg)
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            // Read animation state ONLY during draw phase to avoid recomposing the UI tree
-            val phase = phaseState.value
-            val w = size.width
-            val h = size.height
-            val baseSpan = maxOf(w, h) * 0.62f
-
-            val c1 = Offset(
-                x = w * (0.20f + 0.13f * cos(phase)),
-                y = h * (0.16f + 0.08f * sin(phase)),
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        topWash,
+                        palette.baseBg,
+                        palette.baseBg,
+                    )
+                )
             )
-            val c2 = Offset(
-                x = w * (0.82f + 0.11f * sin(phase * 0.9f)),
-                y = h * (0.44f + 0.09f * cos(phase * 0.8f)),
-            )
-            val c3 = Offset(
-                x = w * (0.34f + 0.14f * sin(phase + 1.8f)),
-                y = h * (0.82f + 0.08f * cos(phase + 1.1f)),
-            )
-
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colorStops = glow1Stops,
-                    center = c1,
-                    radius = baseSpan * 1.15f,
-                ),
-                radius = baseSpan * 1.15f,
-                center = c1,
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colorStops = glow2Stops,
-                    center = c2,
-                    radius = baseSpan * 1.05f,
-                ),
-                radius = baseSpan * 1.05f,
-                center = c2,
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colorStops = glow3Stops,
-                    center = c3,
-                    radius = baseSpan * 1.02f,
-                ),
-                radius = baseSpan * 1.02f,
-                center = c3,
-            )
-        }
-
-        // Subtle readability veil so background blobs never compromise WCAG contrast
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(glass.scrimTint)
-        )
-
-        content()
-    }
+            .background(palette.scrimTint),
+        content = content,
+    )
 }
 
 /**
- * Translucent squircle Liquid Glass container with diagonal 1dp specular border
- * and soft inner glow tinted to the active assistant's accent color.
+ * Crisp, solid elevated card with clean hairline border—high contrast and effortless to scan.
  */
 @Composable
 fun LiquidGlassCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 26.dp,
+    cornerRadius: Dp = 20.dp,
     accentGlow: Color? = null,
     strongFill: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(18.dp),
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val glass = LocalHemiaGlass.current
+    val palette = LocalHemiaGlass.current
     val reducedMotion = LocalReducedMotion.current
     val haptic = LocalHapticFeedback.current
     val shape = RoundedCornerShape(cornerRadius)
@@ -235,30 +130,26 @@ fun LiquidGlassCard(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (onClick != null && isPressed && !reducedMotion) 0.97f else 1f,
+        targetValue = if (onClick != null && isPressed && !reducedMotion) 0.985f else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow,
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
         ),
-        label = "glass_press_scale",
+        label = "card_press_scale",
     )
 
-    val fillColor = if (strongFill) glass.cardFillStrong else glass.cardFill
-    val borderEndColor = accentGlow?.copy(alpha = if (glass.isDark) 0.28f else 0.34f)
-        ?: glass.borderShadow
-
-    val specularBorder = Brush.linearGradient(
-        colors = listOf(
-            glass.borderHighlight,
-            glass.borderHighlight.copy(alpha = glass.borderHighlight.alpha * 0.32f),
-            borderEndColor,
-        ),
-    )
+    val fillColor = if (strongFill) palette.cardFillStrong else palette.cardFill
+    val borderColor = when {
+        accentGlow != null && accentGlow == MaterialTheme.colorScheme.error ->
+            MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+        strongFill -> palette.borderShadow.copy(alpha = if (palette.isDark) 0.65f else 0.55f)
+        else -> palette.borderHighlight
+    }
 
     val interactiveModifier = if (onClick != null) {
         Modifier.clickable(
             interactionSource = interactionSource,
-            indication = ripple(color = accentGlow ?: MaterialTheme.colorScheme.primary),
+            indication = ripple(color = MaterialTheme.colorScheme.primary),
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
@@ -268,42 +159,22 @@ fun LiquidGlassCard(
         Modifier
     }
 
-    Box(
-        modifier = modifier
-            .scale(scale)
-            .clip(shape)
-            .background(fillColor)
-            .drawBehind {
-                // Soft inner accent glow concentrated near top-left refractive edge
-                if (accentGlow != null) {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                accentGlow.copy(alpha = if (glass.isDark) 0.18f else 0.14f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.18f, size.height * 0.12f),
-                            radius = maxOf(size.width, size.height) * 0.92f,
-                        )
-                    )
-                }
-                // Subtle top specular sheen
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = if (glass.isDark) 0.08f else 0.28f),
-                            Color.Transparent,
-                        ),
-                        startY = 0f,
-                        endY = size.height * 0.45f,
-                    )
-                )
-            }
-            .border(width = 1.dp, brush = specularBorder, shape = shape)
-            .then(interactiveModifier)
-            .padding(contentPadding),
-        content = content,
-    )
+    Surface(
+        modifier = modifier.scale(scale),
+        shape = shape,
+        color = fillColor,
+        tonalElevation = if (palette.isDark) 1.dp else 0.dp,
+        shadowElevation = if (palette.isDark) 0.dp else 2.dp,
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(shape)
+                .border(width = 1.dp, color = borderColor, shape = shape)
+                .then(interactiveModifier)
+                .padding(contentPadding),
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -316,26 +187,22 @@ fun GlassPillButton(
     leadingIcon: ImageVector? = null,
     enabled: Boolean = true,
 ) {
+    val palette = LocalHemiaGlass.current
     val reducedMotion = LocalReducedMotion.current
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled && !reducedMotion) 0.96f else 1f,
+        targetValue = if (isPressed && enabled && !reducedMotion) 0.97f else 1f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow,
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
         ),
-        label = "pill_btn_scale",
+        label = "btn_scale",
     )
 
-    val shape = CircleShape
-    val borderBrush = Brush.linearGradient(
-        colors = listOf(
-            Color.White.copy(alpha = if (enabled) 0.65f else 0.20f),
-            Color.White.copy(alpha = 0.10f),
-        )
-    )
+    val shape = RoundedCornerShape(16.dp)
+    val isLightSurfaceBtn = containerColor == palette.cardFill || containerColor == palette.cardFillStrong || containerColor == palette.cardFillSubtle
 
     Row(
         modifier = modifier
@@ -343,7 +210,13 @@ fun GlassPillButton(
             .heightIn(min = 52.dp)
             .clip(shape)
             .background(if (enabled) containerColor else containerColor.copy(alpha = 0.45f))
-            .border(1.dp, borderBrush, shape)
+            .then(
+                if (isLightSurfaceBtn) {
+                    Modifier.border(1.dp, palette.borderShadow, shape)
+                } else {
+                    Modifier
+                }
+            )
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -353,7 +226,7 @@ fun GlassPillButton(
                     onClick()
                 },
             )
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
@@ -364,12 +237,13 @@ fun GlassPillButton(
                 tint = contentColor,
                 modifier = Modifier.size(20.dp),
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
         }
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
             color = contentColor,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -381,40 +255,41 @@ fun MedicalDisclaimerBanner(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
 ) {
-    val glass = LocalHemiaGlass.current
-    LiquidGlassCard(
-        modifier = modifier.fillMaxWidth(),
-        cornerRadius = if (compact) 20.dp else 24.dp,
-        accentGlow = if (glass.isDark) Color(0xFF38BDF8) else Color(0xFF0284C7),
-        strongFill = true,
-        contentPadding = PaddingValues(
-            horizontal = if (compact) 14.dp else 16.dp,
-            vertical = if (compact) 11.dp else 14.dp,
-        ),
+    val palette = LocalHemiaGlass.current
+    val bannerBg = if (palette.isDark) Color(0xFF152528) else Color(0xFFEAF3F5)
+    val bannerBorder = if (palette.isDark) Color(0xFF28474D) else Color(0xFFC6DEE3)
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(if (compact) 14.dp else 16.dp))
+            .background(bannerBg)
+            .border(1.dp, bannerBorder, RoundedCornerShape(if (compact) 14.dp else 16.dp))
+            .padding(
+                horizontal = if (compact) 12.dp else 14.dp,
+                vertical = if (compact) 10.dp else 12.dp,
+            ),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Shield,
-                contentDescription = "Medical safety notice",
-                tint = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(if (compact) 18.dp else 20.dp),
-            )
-            Text(
-                text = HEMIA_DISCLAIMER_TEXT,
-                style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
-                color = glass.inkSecondary,
-            )
-        }
+        Icon(
+            imageVector = Icons.Rounded.Shield,
+            contentDescription = "Medical safety notice",
+            tint = MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(if (compact) 18.dp else 20.dp),
+        )
+        Text(
+            text = HEMIA_DISCLAIMER_TEXT,
+            style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+            color = palette.inkSecondary,
+        )
     }
 }
 
 /**
- * Animated glass AI orb that gently breathes/pulses while thinking or responding.
+ * Calm solid monogram badge for the unified HEMIA assistant (soft pulse only when actively thinking/listening).
  */
 @Composable
 fun BreathingGlassOrb(
@@ -423,89 +298,69 @@ fun BreathingGlassOrb(
     size: Dp = 44.dp,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalHemiaGlass.current
     val reducedMotion = LocalReducedMotion.current
     val pulseState = if (isActive && !reducedMotion) {
-        val transition = rememberInfiniteTransition(label = "orb_pulse")
+        val transition = rememberInfiniteTransition(label = "assistant_pulse")
         transition.animateFloat(
-            initialValue = 0.90f,
-            targetValue = 1.12f,
+            initialValue = 0.94f,
+            targetValue = 1.08f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse,
             ),
-            label = "orb_scale",
+            label = "assistant_scale",
         )
     } else {
         remember { androidx.compose.runtime.mutableFloatStateOf(1.0f) }
     }
 
-    val haloColor = remember(accentColor, isActive) {
-        accentColor.copy(alpha = if (isActive) 0.42f else 0.24f)
-    }
+    val solidTone = if (palette.isDark) BrandTealLight else BrandTeal
 
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val pulse = pulseState.value
             val radius = this.size.minDimension / 2f
-            // Ambient outer halo
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(haloColor, Color.Transparent),
+            if (isActive) {
+                drawCircle(
+                    color = solidTone.copy(alpha = 0.20f),
+                    radius = radius * pulseState.value,
                     center = center,
-                    radius = radius * pulse,
-                ),
-                radius = radius * pulse,
-            )
-            // Inner glass sphere
-            val sphereRadius = radius * 0.68f * (if (isActive) (0.95f + (pulse - 0.9f) * 0.4f) else 1f)
+                )
+            }
             drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.90f),
-                        accentColor.copy(alpha = 0.85f),
-                        accentColor.copy(alpha = 0.45f),
-                    ),
-                    center = Offset(center.x - sphereRadius * 0.3f, center.y - sphereRadius * 0.35f),
-                    radius = sphereRadius * 1.4f,
-                ),
-                radius = sphereRadius,
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.65f),
-                radius = sphereRadius,
-                style = Stroke(width = 1.5.dp.toPx()),
+                color = solidTone,
+                radius = radius * 0.80f,
+                center = center,
             )
         }
     }
 }
 
 /**
- * Glowing animated circular progress ring for daily medicine adherence.
+ * Clean, high-contrast circular progress ring for daily medicine adherence.
  */
 @Composable
 fun AnimatedDoseProgressRing(
     takenCount: Int,
     totalCount: Int,
-    accentColor: Color = AccentMedicine,
-    ringSize: Dp = 132.dp,
+    accentColor: Color = BrandTeal,
+    ringSize: Dp = 122.dp,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalHemiaGlass.current
+    val palette = LocalHemiaGlass.current
     val reducedMotion = LocalReducedMotion.current
     val targetFraction = if (totalCount == 0) 0f else (takenCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
+    val arcColor = if (palette.isDark) BrandTealLight else BrandTeal
 
     val animatedProgress by animateFloatAsState(
         targetValue = targetFraction,
         animationSpec = if (reducedMotion) {
-            tween(180)
+            tween(150)
         } else {
-            spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessLow,
-            )
+            tween(durationMillis = 420, easing = FastOutSlowInEasing)
         },
         label = "dose_ring_progress",
     )
@@ -517,14 +372,13 @@ fun AnimatedDoseProgressRing(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokePx = 12.dp.toPx()
+            val strokePx = 11.dp.toPx()
             val inset = strokePx / 2f + 4.dp.toPx()
             val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
             val topLeft = Offset(inset, inset)
 
-            // Soft track
             drawArc(
-                color = if (glass.isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF0F172A).copy(alpha = 0.08f),
+                color = if (palette.isDark) Color(0xFF283732) else Color(0xFFE5E1D7),
                 startAngle = -90f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -533,26 +387,9 @@ fun AnimatedDoseProgressRing(
                 style = Stroke(width = strokePx, cap = StrokeCap.Round),
             )
 
-            // Ambient halo behind progress arc
             if (animatedProgress > 0.01f) {
                 drawArc(
-                    color = accentColor.copy(alpha = if (glass.isDark) 0.34f else 0.25f),
-                    startAngle = -90f,
-                    sweepAngle = 360f * animatedProgress,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokePx + 6.dp.toPx(), cap = StrokeCap.Round),
-                )
-                // Crisp luminous foreground arc
-                drawArc(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(
-                            accentColor.copy(alpha = 0.85f),
-                            Color(0xFF38BDF8),
-                            accentColor,
-                        ),
-                    ),
+                    color = arcColor,
                     startAngle = -90f,
                     sweepAngle = 360f * animatedProgress,
                     useCenter = false,
@@ -566,14 +403,14 @@ fun AnimatedDoseProgressRing(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = if (totalCount == 0) "0/0" else "$takenCount/$totalCount",
-                style = MaterialTheme.typography.headlineMedium,
-                color = glass.ink,
+                style = MaterialTheme.typography.headlineSmall,
+                color = palette.ink,
                 fontWeight = FontWeight.Bold,
             )
             Text(
                 text = if (totalCount == 0) "Ready" else "$percentText done",
                 style = MaterialTheme.typography.labelSmall,
-                color = glass.inkSecondary,
+                color = palette.inkSecondary,
             )
         }
     }
@@ -590,12 +427,12 @@ private data class NavItem(
 private val BottomNavItems = listOf(
     NavItem(BottomTab.Home, "Home", Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
     NavItem(BottomTab.Schedule, "Meds", Icons.Rounded.Medication, Icons.Outlined.Medication, "nav_meds"),
-    NavItem(BottomTab.Assistants, "AI Hub", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_ai"),
+    NavItem(BottomTab.Assistants, "HEMIA AI", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_ai"),
     NavItem(BottomTab.Settings, "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings"),
 )
 
 /**
- * Floating Liquid Glass bottom navigation pill with a smooth sliding luminous indicator.
+ * Clean, grounded solid M3-style bottom navigation bar with crisp active pill indicator.
  */
 @Composable
 fun SlidingGlassBottomBar(
@@ -603,84 +440,35 @@ fun SlidingGlassBottomBar(
     onSelectTab: (BottomTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalHemiaGlass.current
-    val reducedMotion = LocalReducedMotion.current
+    val palette = LocalHemiaGlass.current
     val haptic = LocalHapticFeedback.current
-    val selectedIndex = BottomNavItems.indexOfFirst { it.tab == selectedTab }.coerceAtLeast(0)
 
-    val borderBrush = Brush.linearGradient(
-        colors = listOf(
-            glass.borderHighlight,
-            glass.borderHighlight.copy(alpha = glass.borderHighlight.alpha * 0.25f),
-            glass.borderShadow,
-        )
-    )
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = palette.bottomBarFill,
+        shadowElevation = if (palette.isDark) 0.dp else 6.dp,
     ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(68.dp)
-                .clip(CircleShape)
-                .background(glass.bottomBarFill)
-                .border(1.dp, borderBrush, CircleShape)
-                .padding(5.dp),
-        ) {
-            val itemWidth = maxWidth / BottomNavItems.size
-            val indicatorOffset by animateDpAsState(
-                targetValue = itemWidth * selectedIndex,
-                animationSpec = if (reducedMotion) {
-                    tween(160)
-                } else {
-                    spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessLow,
-                    )
-                },
-                label = "nav_pill_offset",
-            )
-
-            // Sliding luminous glass indicator pill
-            Box(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(thickness = 1.dp, color = palette.borderHighlight)
+            Row(
                 modifier = Modifier
-                    .offset(x = indicatorOffset)
-                    .width(itemWidth)
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = if (glass.isDark) 0.30f else 0.18f),
-                                MaterialTheme.colorScheme.secondary.copy(alpha = if (glass.isDark) 0.18f else 0.10f),
-                            )
-                        )
-                    )
-                    .border(
-                        1.dp,
-                        Color.White.copy(alpha = if (glass.isDark) 0.32f else 0.85f),
-                        CircleShape,
-                    ),
-            )
-
-            Row(modifier = Modifier.fillMaxSize()) {
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .height(68.dp)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 BottomNavItems.forEach { item ->
                     val isSelected = item.tab == selectedTab
                     val tint = if (isSelected) {
-                        if (glass.isDark) Color.White else MaterialTheme.colorScheme.primary
+                        MaterialTheme.colorScheme.onPrimaryContainer
                     } else {
-                        glass.inkMuted
+                        palette.inkMuted
                     }
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(CircleShape)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = ripple(color = MaterialTheme.colorScheme.primary),
@@ -693,17 +481,27 @@ fun SlidingGlassBottomBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Icon(
-                            imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                            contentDescription = item.label,
-                            tint = tint,
-                            modifier = Modifier.size(24.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+                                )
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                contentDescription = item.label,
+                                tint = tint,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = item.label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = tint,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else palette.inkMuted,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

@@ -118,7 +118,7 @@ fun SettingsScreen(
                         color = glass.ink,
                     )
                     Text(
-                        text = "Personalize readability, glass lighting, and reminders.",
+                        text = "Personalize readability, theme, and reminders.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = glass.inkSecondary,
                     )
@@ -210,7 +210,7 @@ fun SettingsScreen(
                                 tint = MaterialTheme.colorScheme.tertiary,
                             )
                             Text(
-                                text = "Liquid Glass Theme",
+                                text = "App Theme",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = glass.ink,
                             )
@@ -359,7 +359,7 @@ fun SettingsScreen(
                                 color = glass.ink,
                             )
                             Text(
-                                text = "Pause background aura drift and soften bounce effects.",
+                                text = "Minimize animations and transitions across screens.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = glass.inkSecondary,
                             )

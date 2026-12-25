@@ -227,22 +227,24 @@ class HemiaViewModel(
     fun selectTab(tab: BottomTab) {
         voiceManager.stopSpeaking()
         voiceManager.cancelListening()
-        _uiState.update { it.copy(currentScreen = HemiaScreen.Tab(tab)) }
+        if (tab == BottomTab.Assistants) {
+            _uiState.update { it.copy(currentScreen = HemiaScreen.AssistantChat(AssistantType.UNIFIED)) }
+        } else {
+            _uiState.update { it.copy(currentScreen = HemiaScreen.Tab(tab)) }
+        }
     }
 
-    fun openAssistant(type: AssistantType) {
+    fun openAssistant(type: AssistantType = AssistantType.UNIFIED) {
         voiceManager.stopSpeaking()
         voiceManager.cancelListening()
-        _uiState.update { it.copy(currentScreen = HemiaScreen.AssistantChat(type)) }
+        _uiState.update { it.copy(currentScreen = HemiaScreen.AssistantChat(AssistantType.UNIFIED)) }
     }
 
     fun navigateBackToAssistantsOrHome() {
         voiceManager.stopSpeaking()
         voiceManager.cancelListening()
         val current = _uiState.value.currentScreen
-        if (current is HemiaScreen.AssistantChat) {
-            _uiState.update { it.copy(currentScreen = HemiaScreen.Tab(BottomTab.Assistants)) }
-        } else if (current is HemiaScreen.Tab && current.tab != BottomTab.Home) {
+        if (current is HemiaScreen.AssistantChat || (current is HemiaScreen.Tab && current.tab != BottomTab.Home)) {
             _uiState.update { it.copy(currentScreen = HemiaScreen.Tab(BottomTab.Home)) }
         }
     }
@@ -547,33 +549,34 @@ class HemiaViewModel(
     // --- AI Assistants (with Voice Read-Aloud & Encrypted Room Persistence) ---
 
     fun sendAiMessage(
-        type: AssistantType,
+        type: AssistantType = AssistantType.UNIFIED,
         rawPrompt: String,
         initiatedByVoice: Boolean = false,
     ) {
+        val unifiedType = AssistantType.UNIFIED
         val prompt = rawPrompt.trim().take(2000)
         if (prompt.isEmpty()) return
-        val currentStream = _uiState.value.chatStreamStates[type]
+        val currentStream = _uiState.value.chatStreamStates[unifiedType]
         if (currentStream is ChatStreamState.Thinking || currentStream is ChatStreamState.Streaming) {
             return
         }
 
         voiceManager.stopSpeaking()
 
+        // Use full conversation history across legacy assistant keys so nothing is lost.
         val priorHistory: List<ChatMessage> = _uiState.value.allChatMessages
-            .filter { it.resolvedAssistant == type }
 
-        setChatStreamState(type, ChatStreamState.Thinking)
+        setChatStreamState(unifiedType, ChatStreamState.Thinking)
 
         viewModelScope.launch {
             val repo = healthRepo
             val localUserMsgId = "local_u_${UUID.randomUUID()}"
             runCatching {
-                localRepo.upsertLocalChatMessage(localUserMsgId, type, MessageRole.USER, prompt, pendingSync = repo != null)
+                localRepo.upsertLocalChatMessage(localUserMsgId, unifiedType, MessageRole.USER, prompt, pendingSync = repo != null)
             }
-            repo?.addChatMessage(type, MessageRole.USER, prompt)
+            repo?.addChatMessage(unifiedType, MessageRole.USER, prompt)
                 ?.onSuccess { cloudId ->
-                    localRepo.replaceLocalChatMessage(localUserMsgId, cloudId, type, MessageRole.USER, prompt)
+                    localRepo.replaceLocalChatMessage(localUserMsgId, cloudId, unifiedType, MessageRole.USER, prompt)
                 }
                 ?.onFailure { e ->
                     Log.w(TAG, "User message cached locally: ${e.message}")
@@ -581,64 +584,65 @@ class HemiaViewModel(
 
             try {
                 val reply = aiRepo.streamReply(
-                    assistantType = type,
+                    assistantType = unifiedType,
                     historyMessages = priorHistory,
                     userPrompt = prompt,
                     onPartialText = { partial ->
-                        setChatStreamState(type, ChatStreamState.Streaming(partial))
+                        setChatStreamState(unifiedType, ChatStreamState.Streaming(partial))
                     }
                 )
                 if (reply.isNotBlank()) {
                     val localModelMsgId = "local_m_${UUID.randomUUID()}"
                     runCatching {
-                        localRepo.upsertLocalChatMessage(localModelMsgId, type, MessageRole.MODEL, reply, pendingSync = repo != null)
+                        localRepo.upsertLocalChatMessage(localModelMsgId, unifiedType, MessageRole.MODEL, reply, pendingSync = repo != null)
                     }
 
                     var speakId = localModelMsgId
-                    repo?.addChatMessage(type, MessageRole.MODEL, reply)
+                    repo?.addChatMessage(unifiedType, MessageRole.MODEL, reply)
                         ?.onSuccess { cloudId ->
                             speakId = cloudId
-                            localRepo.replaceLocalChatMessage(localModelMsgId, cloudId, type, MessageRole.MODEL, reply)
+                            localRepo.replaceLocalChatMessage(localModelMsgId, cloudId, unifiedType, MessageRole.MODEL, reply)
                         }
                         ?.onFailure { e ->
                             Log.w(TAG, "AI reply cached locally: ${e.message}")
                         }
 
-                    setChatStreamState(type, ChatStreamState.Idle)
+                    setChatStreamState(unifiedType, ChatStreamState.Idle)
 
                     if (initiatedByVoice || _uiState.value.autoSpeakReplies) {
                         voiceManager.speak(speakId, reply)
                     }
                 } else {
-                    setChatStreamState(type, ChatStreamState.Error("HEMIA returned an empty response. Please try again."))
+                    setChatStreamState(unifiedType, ChatStreamState.Error("HEMIA returned an empty response. Please try again."))
                 }
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "AI request timed out for $type", e)
-                setChatStreamState(type, ChatStreamState.Error("Response timed out. Please try asking again."))
+                Log.e(TAG, "AI request timed out", e)
+                setChatStreamState(unifiedType, ChatStreamState.Error("Response timed out. Please try asking again."))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "AI request failed for $type", e)
+                Log.e(TAG, "AI request failed", e)
                 setChatStreamState(
-                    type,
+                    unifiedType,
                     ChatStreamState.Error(e.localizedMessage ?: "Unable to reach the assistant right now. Your chat history remains available offline.")
                 )
             }
         }
     }
 
-    fun clearChat(type: AssistantType) {
+    fun clearChat(type: AssistantType = AssistantType.UNIFIED) {
+        val unifiedType = AssistantType.UNIFIED
         voiceManager.stopSpeaking()
         viewModelScope.launch {
-            localRepo.deleteLocalChatForAssistant(type)
-            setChatStreamState(type, ChatStreamState.Idle)
+            localRepo.deleteAllLocalChatMessages()
+            setChatStreamState(unifiedType, ChatStreamState.Idle)
             val repo = healthRepo
             if (repo == null) {
-                _uiState.update { it.copy(statusMessage = "${type.shortTitle} chat cleared") }
+                _uiState.update { it.copy(statusMessage = "Chat cleared") }
             } else {
-                repo.clearAssistantChat(type)
+                repo.clearAllChatMessages()
                     .onSuccess {
-                        _uiState.update { it.copy(statusMessage = "${type.shortTitle} chat cleared") }
+                        _uiState.update { it.copy(statusMessage = "Chat cleared") }
                     }
                     .onFailure {
                         _uiState.update { it.copy(statusMessage = "Cleared locally on device") }

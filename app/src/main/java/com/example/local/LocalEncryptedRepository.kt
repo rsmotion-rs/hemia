@@ -344,6 +344,11 @@ class LocalEncryptedRepository(
             chatDao.deleteForAssistant(userId, assistantType.name)
         }
 
+    suspend fun deleteAllLocalChatMessages() =
+        withContext(Dispatchers.IO) {
+            chatDao.deleteAllForUser(userId)
+        }
+
     suspend fun clearAllForUser() = withContext(Dispatchers.IO) {
         medicineDao.deleteAllForUser(userId)
         doseLogDao.deleteAllForUser(userId)

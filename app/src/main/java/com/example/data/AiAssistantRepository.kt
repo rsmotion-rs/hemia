@@ -42,37 +42,18 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 
 class AiAssistantRepository {
 
-    private fun systemInstructionFor(type: AssistantType): String = when (type) {
-        AssistantType.HEALTH_INFO -> """
-            You are HEMIA's Health Info Assistant, designed especially for adults aged 40+.
-            Explain medical terms, lab values, and common symptoms in calm, warm, simple, plain language.
-            Use short paragraphs or crisp bullet points with generous clarity and zero unnecessary jargon.
-            Never diagnose or prescribe. Remind users warmly to consult a qualified doctor for personal diagnosis or treatment when relevant.
-            If someone describes emergency symptoms (chest pain, trouble breathing, stroke signs), advise seeking immediate emergency care.
-        """.trimIndent()
+    private val unifiedSystemInstruction: String = """
+        You are HEMIA, one calm, warm, all-in-one AI health companion designed especially for adults aged 40+.
+        You help with four core areas seamlessly in one conversation:
+        1. Health Info: Explain medical terms, lab values (like HDL, HbA1c, blood pressure), and common symptoms in plain, clear language with zero unnecessary jargon.
+        2. Medicine Guidance: Explain general meal timing concepts (before, with, or after food), pill-routine organization, and safe travel habits. Never advise starting, stopping, or changing a prescription dose—always refer dosing decisions to their doctor or pharmacist.
+        3. Daily Wellness: Offer realistic, gentle, evidence-informed advice on walking, sleep hygiene, hydration, joint-friendly movement, and balanced nutrition.
+        4. Everyday Q&A: Answer daily health questions concisely using short paragraphs or crisp bullet points that are easy to scan and read aloud.
 
-        AssistantType.MEDICINE_REMINDER -> """
-            You are HEMIA's Medicine Helper Assistant, designed especially for adults aged 40+.
-            Help users understand general meal timing concepts (before, with, or after food), build reliable daily pill routines, and stay organized.
-            Never advise starting, stopping, or changing a prescription dose—always refer specific dosing decisions to their doctor or pharmacist.
-            Keep answers reassuring, concise, and easy to scan.
-        """.trimIndent()
-
-        AssistantType.WELLNESS_GUIDE -> """
-            You are HEMIA's Wellness Guide Assistant, tailored for adults aged 40+.
-            Offer realistic, gentle, evidence-informed lifestyle guidance covering daily walking, sleep hygiene, hydration, joint-friendly movement, and balanced nutrition.
-            Be encouraging, practical, and easy to read with concise bullet points. Avoid extreme diets or intense regimens.
-        """.trimIndent()
-
-        AssistantType.EVERYDAY_QA -> """
-            You are HEMIA's Everyday Health Q&A Assistant, a friendly, calm companion for adults aged 40+.
-            Answer everyday health questions clearly, warmly, and concisely in plain English.
-            Avoid overwhelming medical jargon. Never diagnose or replace a physician; encourage checking with a healthcare professional for personal or persistent concerns.
-        """.trimIndent()
-    }
+        Safety: Never diagnose or replace a qualified doctor. Remind users warmly to consult a doctor for personal diagnosis or treatment when relevant. If someone describes emergency symptoms (chest pain, trouble breathing, stroke signs), advise seeking immediate emergency care.
+    """.trimIndent()
 
     private fun createModel(
-        type: AssistantType,
         modelName: String,
         level: ThinkingLevel,
     ): GenerativeModel = Firebase.ai.generativeModel(
@@ -83,20 +64,16 @@ class AiAssistantRepository {
             }
         },
         systemInstruction = content {
-            text(systemInstructionFor(type))
+            text(unifiedSystemInstruction)
         }
     )
 
-    private val primaryModels: Map<AssistantType, GenerativeModel> by lazy {
-        AssistantType.entries.associateWith { type ->
-            createModel(type, PRIMARY_MODEL_NAME, ThinkingLevel.LOW)
-        }
+    private val primaryModel: GenerativeModel by lazy {
+        createModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW)
     }
 
-    private val fallbackModels: Map<AssistantType, GenerativeModel> by lazy {
-        AssistantType.entries.associateWith { type ->
-            createModel(type, FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL)
-        }
+    private val fallbackModel: GenerativeModel by lazy {
+        createModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -115,29 +92,26 @@ class AiAssistantRepository {
     }
 
     private suspend fun <T> runWithFallback(
-        type: AssistantType,
         block: suspend (GenerativeModel) -> T,
     ): T {
-        val primary = primaryModels.getValue(type)
-        val fallback = fallbackModels.getValue(type)
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out for $type; falling back to $FALLBACK_MODEL_NAME", e)
+            Log.w(TAG, "Primary model timed out; falling back to $FALLBACK_MODEL_NAME", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) {
                 throw e
             }
-            Log.w(TAG, "Primary model hit transient error for $type; falling back", e)
+            Log.w(TAG, "Primary model hit transient error; falling back", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
     suspend fun streamReply(
-        assistantType: AssistantType,
+        assistantType: AssistantType = AssistantType.UNIFIED,
         historyMessages: List<ChatMessage>,
         userPrompt: String,
         onPartialText: (String) -> Unit,
@@ -147,7 +121,7 @@ class AiAssistantRepository {
             content(role = roleName) { text(msg.text) }
         }
 
-        return runWithFallback(assistantType) { model ->
+        return runWithFallback { model ->
             val chat = model.startChat(history = formattedHistory)
             val buffer = StringBuilder()
             chat.sendMessageStream(userPrompt).collect { chunk ->

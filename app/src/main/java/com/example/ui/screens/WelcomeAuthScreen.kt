@@ -140,7 +140,7 @@ fun AuthWelcomeScreen(
                     ) {
                         AsyncImage(
                             model = R.drawable.img_hemia_welcome_hero_1798140436368,
-                            contentDescription = "HEMIA translucent glass wellness illustration",
+                            contentDescription = "HEMIA calm health companion illustration",
                             placeholder = previewHero,
                             error = previewHero,
                             contentScale = ContentScale.Crop,
@@ -188,7 +188,7 @@ fun AuthWelcomeScreen(
                     )
                     FeatureHighlightChip(
                         icon = Icons.Rounded.AutoAwesome,
-                        label = "4 AI Guides",
+                        label = "1 AI Helper",
                         tint = AccentWellness,
                         modifier = Modifier.weight(1f),
                     )
