@@ -156,9 +156,8 @@
     reducedMotion: false,
     autoSpeak: false,
     language: "hinglish", // english | hinglish
-    aiMode: "offline",    // offline | online
-    aiProxyUrl: "",
     geminiApiKey: "",
+    geminiModel: "",
     medicines: [],
     takenByDate: {},
     messages: []
@@ -172,6 +171,15 @@
     return [];
   }
 
+  function cleanApiKeyInput(raw) {
+    return String(raw || "")
+      .replace(/[\u200B-\u200D\uFEFF]/g, "")
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .replace(/\s+/g, "")
+      .slice(0, 160);
+  }
+
   function loadState() {
     try {
       const raw =
@@ -182,8 +190,8 @@
       const parsed = JSON.parse(raw);
       const base = defaultState();
       const legacyTheme = parsed.theme === "dark" || parsed.theme === "light" ? parsed.theme : "dark";
-      const key = typeof parsed.geminiApiKey === "string" ? parsed.geminiApiKey.trim().slice(0, 160) : "";
-      const proxy = typeof parsed.aiProxyUrl === "string" ? parsed.aiProxyUrl.trim().slice(0, 300) : "";
+      const key = cleanApiKeyInput(parsed.geminiApiKey);
+      const model = typeof parsed.geminiModel === "string" ? parsed.geminiModel.trim().replace(/^models\//, "").slice(0, 80) : "";
       return {
         ...base,
         ...parsed,
@@ -194,9 +202,8 @@
         reducedMotion: Boolean(parsed.reducedMotion),
         autoSpeak: Boolean(parsed.autoSpeak),
         language: parsed.language === "english" ? "english" : "hinglish",
-        aiMode: parsed.aiMode === "online" || key.length >= 16 || /^https:\/\//i.test(proxy) ? "online" : "offline",
-        aiProxyUrl: proxy,
         geminiApiKey: key,
+        geminiModel: model,
         medicines: Array.isArray(parsed.medicines) ? parsed.medicines : [],
         takenByDate: parsed.takenByDate && typeof parsed.takenByDate === "object" ? parsed.takenByDate : {},
         messages: mergeLegacyChats(parsed)
@@ -387,7 +394,7 @@
   }
 
   function isLiveAiConfigured() {
-    return /^https:\/\//i.test(state.aiProxyUrl) || state.geminiApiKey.length >= 16;
+    return cleanApiKeyInput(state.geminiApiKey).length >= 20;
   }
 
   function buildSystemPrompt() {
@@ -453,56 +460,79 @@
     return text;
   }
 
-  async function requestLiveAiReply(history, userPrompt, overrides = null) {
-    const apiKey = overrides ? overrides.apiKey : state.geminiApiKey;
-    const proxyUrl = overrides ? overrides.proxyUrl : state.aiProxyUrl;
-    const recent = sanitizeGeminiHistory(history);
-
-    if (/^https:\/\//i.test(proxyUrl)) {
-      const res = await fetch(proxyUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          assistantId: "unified",
-          language: state.language,
-          message: userPrompt,
-          history: recent
-        })
-      });
-      if (!res.ok) {
-        let detail = `Proxy error (${res.status})`;
-        try {
-          const errJson = await res.json();
-          if (errJson?.error) detail = `${detail}: ${errJson.error}`;
-        } catch {}
-        throw new Error(detail);
-      }
-      const data = await res.json();
-      const text = data.reply || data.text || data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!text) throw new Error("Empty proxy response");
-      return String(text).trim();
+  async function discoverGeminiModel(apiKey) {
+    const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+      method: "GET",
+      headers: { "x-goog-api-key": apiKey }
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        detail = errJson?.error?.message || detail;
+      } catch {}
+      const err = new Error(detail);
+      err.status = res.status;
+      throw err;
     }
+    const data = await res.json();
+    const models = (Array.isArray(data?.models) ? data.models : [])
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
+      .map((m) => String(m.name || "").replace(/^models\//, ""))
+      .filter((name) => name.includes("gemini") && !name.includes("embedding") && !name.includes("imagen") && !name.includes("tts") && !name.includes("live"));
 
+    const preferred =
+      models.find((n) => /^gemini-2\.5-flash$/.test(n)) ||
+      models.find((n) => /^gemini-2\.0-flash$/.test(n)) ||
+      models.find((n) => n.includes("flash") && !n.includes("thinking") && !n.includes("image")) ||
+      models.find((n) => n.includes("gemini") && !n.includes("image")) ||
+      models[0];
+    return preferred || "";
+  }
+
+  function friendlyGeminiError(err) {
+    const msg = String(err?.message || "Connection failed.");
+    if (/api[_ ]?key.*invalid|api_key_invalid|invalid api key/i.test(msg)) {
+      return "API key galat hai. Google AI Studio se nayi key copy karke dubara paste karo.";
+    }
+    if (/403|permission|referrer|restriction|blocked/i.test(msg)) {
+      return `Key blocked hai (${msg}). Google AI Studio mein Key Restrictions hata kar "None" karo.`;
+    }
+    if (/429|quota|rate|exhausted/i.test(msg)) {
+      return "Free limit poori ho gayi hai. Thodi der baad try karo ya nayi key use karo.";
+    }
+    if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+      return "Internet ya Google API connect nahi ho paa raha. Connection check karke Retry karo.";
+    }
+    return msg;
+  }
+
+  async function requestLiveAiReply(history, userPrompt, keyOverride = null) {
+    const apiKey = cleanApiKeyInput(keyOverride !== null ? keyOverride : state.geminiApiKey);
+    if (apiKey.length < 20) {
+      throw new Error("Please paste a valid Gemini API key first.");
+    }
+    const recent = sanitizeGeminiHistory(history);
     const baseContents = [...recent, { role: "user", parts: [{ text: userPrompt }] }];
     const baseSystem = { parts: [{ text: buildSystemPrompt() }] };
-    const candidates = [
-      { model: "gemini-2.5-flash", useThinkingOff: true },
-      { model: "gemini-2.0-flash", useThinkingOff: false },
-      { model: "gemini-2.5-flash-lite", useThinkingOff: false }
-    ];
+
+    const tried = new Set();
+    const candidates = [state.geminiModel, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"]
+      .filter((m) => m && !tried.has(m) && (tried.add(m), true));
 
     let lastErr = null;
-    for (const entry of candidates) {
-      const generationConfig = entry.useThinkingOff
+    for (const model of candidates) {
+      const generationConfig = model === "gemini-2.5-flash"
         ? { temperature: 0.7, maxOutputTokens: 1024, thinkingConfig: { thinkingBudget: 0 } }
         : { temperature: 0.7, maxOutputTokens: 1024 };
-      const payload = {
-        systemInstruction: baseSystem,
-        contents: baseContents,
-        generationConfig
-      };
+      const payload = { systemInstruction: baseSystem, contents: baseContents, generationConfig };
       try {
-        return await callGeminiModel(entry.model, payload, apiKey);
+        const text = await callGeminiModel(model, payload, apiKey);
+        if (keyOverride === null && state.geminiModel !== model) {
+          state.geminiModel = model;
+          saveState();
+        }
+        return { text, model };
       } catch (e) {
         lastErr = e;
         if (e.status === 401 || e.status === 403 || /api[_ ]?key/i.test(e.message || "")) {
@@ -510,251 +540,128 @@
         }
       }
     }
-    throw lastErr || new Error("Could not reach Gemini AI");
-  }
 
-  // Smart conversational offline guide (supports Hinglish + English, never repeats blindly)
-  function generateSmartGuideReply(query) {
-    const raw = String(query || "").trim();
-    const q = raw.toLowerCase();
-    const userName = state.name && state.name !== "Friend" ? state.name : "";
-
-    // Language switch detection
-    if (/(hinglish|hindi|urdu).*(baat|bolo|reply|karo|speak|talk|mein|me)/i.test(q) || q === "hinglish" || q === "hindi") {
-      state.language = "hinglish";
-      saveState();
-      return userName
-        ? `Bilkul ${userName}! Ab main aapse Hinglish mein baat karunga.\n\nMujhse BP, sugar/HbA1c, dawai timing, neend, walk, headache, acidity ya koi bhi roz ka health sawal pooch sakte ho.\n\n(Note: Abhi Basic Guide mode chal raha hai. Real Gemini AI jaisi open baat-cheet ke liye upar "Connect Live AI" button dabao.)`
-        : `Bilkul! Ab main aapse Hinglish mein baat karunga.\n\nBP, sugar/HbA1c, dawai timing, neend, walk, acidity, sardard — jo bhi poochna ho, seedha likh do.\n\n(Real Gemini AI ke liye upar "Connect Live AI" par tap karo.)`;
-    }
-    if (/(english).*(baat|bolo|reply|karo|speak|talk|mein|me)/i.test(q) || q === "english") {
-      state.language = "english";
-      saveState();
-      return `Of course${userName ? `, ${userName}` : ""}! I'll reply in simple, clear English now.\n\nAsk me about blood pressure, HbA1c, cholesterol, medicine timing, walking, sleep, or everyday symptoms.\n\n(Tip: Tap "Connect Live AI" at the top for full Gemini AI conversations.)`;
-    }
-
-    const hi = state.language === "hinglish";
-
-    // Greetings
-    if (/^(hi|hii+|hello|hey|hy|salam|assalam|namaste|good morning|good afternoon|good evening|yo|hlo)\b[!.? ]*$/i.test(q)) {
-      const greetingsHi = [
-        `Hello${userName ? ` ${userName}` : ""}! Kaise ho aaj? Batao kya help karoon — tabiyat, dawai timing, BP/sugar ya wellness ke baare mein poochna hai?`,
-        `Hi${userName ? ` ${userName}` : ""}! Main HEMIA hoon. Aaj kaise feel kar rahe ho? Koi sawal ho toh seedha likho ya mic dabake bolo.`
-      ];
-      const greetingsEn = [
-        `Hi${userName ? ` ${userName}` : ""}! How are you feeling today? Ask me anything about health terms, medicine timing, sleep, walking, or everyday wellness.`,
-        `Hello${userName ? ` ${userName}` : ""}! I'm HEMIA. What's on your mind today? Type a question or tap the mic to talk.`
-      ];
-      const pool = hi ? greetingsHi : greetingsEn;
-      return pool[fallbackCounter++ % pool.length];
-    }
-
-    // How are you / casual check-in
-    if (/(kaise ho|kya haal|how are you|kya kar rahe|sab theek)/.test(q)) {
-      return hi
-        ? `Main bilkul theek hoon, shukriya! Tum kaise ho aaj? Koi health sawal ya dawai reminder chahiye toh batao.`
-        : `I'm doing great, thanks for asking! How are you feeling today? Let me know if you'd like help with a health question or medicine routine.`;
-    }
-
-    // Thanks
-    if (/(thank|shukriya|dhanyawad|thnx|ty\b)/.test(q)) {
-      return hi
-        ? `Welcome${userName ? ` ${userName}` : ""}! Khayal rakho apna. Jab bhi koi sawal ho, main yahin hoon.`
-        : `You're very welcome${userName ? `, ${userName}` : ""}! Take good care, and ask anytime.`;
-    }
-
-    // Identity
-    if (/(who are you|tum kaun|kon ho|what can you do|kya kar sakte)/.test(q)) {
-      return hi
-        ? `Main HEMIA hoon — tumhara simple health & medicine companion.\n\n• Lab terms samjha sakta hoon (BP, HbA1c, cholesterol)\n• Dawai timing aur daily routine tips deta hoon\n• Walking, neend, paani aur healthy food guidance\n• Meds tab mein daily dawai check-off kar sakte ho\n\nReal Gemini AI jaisa jawab chahiye toh upar "Connect Live AI" button par tap karke apni free key save karo.`
-        : `I'm HEMIA — your calm health & medicine companion.\n\n• Explain lab terms (BP, HbA1c, cholesterol)\n• Medicine timing & habit tips\n• Daily wellness (walking, sleep, hydration, nutrition)\n• Track daily doses in the Meds tab\n\nFor full open-ended Gemini AI answers, tap "Connect Live AI" above.`;
-    }
-
-    const knowledge = [
-      {
-        match: ["blood pressure", "bp", "hypertension"],
-        hi: "Blood pressure dikhata hai ki dil pump karte waqt khoon nason par kitna pressure daalta hai.\n\n• Normal: aksar 120/80 mmHg se neeche\n• High (check doctor): baar-baar 130/80 ya zyada\n• Tip: Naapne se 5 min pehle shaant baitho, namak kam rakho aur roz 20–30 min walk karo.\n\nDoctor se regular checkup zaroori hai.",
-        en: "Blood pressure measures the force of blood pushing against artery walls.\n\n• Typical normal: under 120/80 mmHg\n• Elevated/high: consistently 130/80 or higher — discuss with your doctor\n• Tip: Rest quietly for 5 minutes before checking, ease up on salt, and walk regularly."
-      },
-      {
-        match: ["hba1c", "a1c", "sugar", "diabetes", "glucose", "madhumeh"],
-        hi: "HbA1c pichhle 2–3 mahine ka average blood sugar batata hai.\n\n• 5.7% se neeche: aksar normal\n• 5.7%–6.4%: prediabetes zone\n• 6.5% ya upar: diabetes (doctor confirm karte hain)\n\nChhoti-chhoti walks khane ke baad sugar steady rakhne mein bahut madad karti hain.",
-        en: "HbA1c reflects your average blood sugar over the past 2–3 months.\n\n• Below 5.7%: commonly normal\n• 5.7%–6.4%: prediabetes range\n• 6.5% or higher: diabetes range — confirm personal targets with your doctor."
-      },
-      {
-        match: ["cholesterol", "ldl", "hdl", "lipid"],
-        hi: "Cholesterol 2 main type ka hota hai:\n• LDL ('bad'): zyada hone par nason mein jama ho sakta hai\n• HDL ('good'): extra cholesterol saaf karne mein madad karta hai\n\nFiber (oats, dal, sabziyan), kam fried khana aur daily walk se numbers behtar rehte hain.",
-        en: "LDL is often called 'bad' cholesterol (can build up in arteries), while HDL is 'good' cholesterol (helps clear excess away). Daily walking, fiber-rich foods, and fewer fried meals support healthier numbers."
-      },
-      {
-        match: ["before", "after food", "with food", "khane se pehle", "khane ke baad", "empty stomach", "khali pet", "dawai timing"],
-        hi: "Dawai ka food rule kyun hota hai:\n• Khali pet / pehle: kuch dawaiyan bina khane ke better absorb hoti hain (aksar 30–60 min pehle)\n• Khane ke saath / baad: pet ko irritation se bachane ke liye\n\nApni prescription label ya pharmacist ki salah zaroor dekho — dose khud se change mat karo.",
-        en: "Some medicines absorb best on an empty stomach (often 30–60 minutes before eating), while others are taken with or right after food to protect your stomach. Always follow your prescription label or pharmacist."
-      },
-      {
-        match: ["miss", "forgot", "skip", "bhool", "choot", "double"],
-        hi: "Agar ek dose bhool jao toh bina doctor/pharmacist se pooche **double dose bilkul mat lo**. Medicine ke leaflet ya apne pharmacist se safe timing poochho.",
-        en: "If you miss a dose, do NOT double up unless your doctor or pharmacist specifically advises it. Check the label or call your pharmacist for safe timing guidance."
-      },
-      {
-        match: ["walk", "exercise", "step", "chale", "walking", "workout"],
-        hi: "40+ ke baad roz **20–30 minute halki tez walk** heart, joints, mood aur blood sugar ke liye best hai. Agar ek saath mushkil lage, toh subah 15 min aur shaam 15 min kar lo!",
-        en: "After 40, a brisk 20–30 minute daily walk supports heart health, joints, mood, and steady blood sugar. Splitting it into two 15-minute walks works wonderfully too."
-      },
-      {
-        match: ["water", "hydrat", "paani", "pani", "pyas"],
-        hi: "Aksar adults ke liye din bhar thoda-thoda karke **6–8 glass paani** achha rehta hai (garmi ya exercise mein thoda zyada). Agar kidney ya heart condition hai, toh doctor ki limit follow karo.",
-        en: "Most adults do well sipping 6–8 glasses of water spread across the day (adjusting for heat, activity, and any doctor-set fluid limits)."
-      },
-      {
-        match: ["sleep", "insomnia", "neend", "nind", "so nahi"],
-        hi: "40+ mein gehri neend ke liye:\n• Roz same time sone aur uthne ki aadat\n• Sone se 45 min pehle phone screen kam karo\n• Dopahar ke baad chai/coffee limit karo\n• Kamra thanda aur shaant rakho",
-        en: "For deeper sleep after 40: keep a steady bedtime, dim screens 45 minutes before bed, cut back on afternoon caffeine, and keep your room cool and quiet."
-      },
-      {
-        match: ["acidity", "gas", "pet dard", "stomach", "heartburn", "jalan"],
-        hi: "Halki acidity/gas ke liye:\n• Thoda-thoda khana khao, ek saath bhari meal mat lo\n• Khane ke turant baad mat leto (10 min halka chalo)\n• Zyada mirch, tel aur late night tea/coffee avoid karo\n\nAgar dard tez ho ya chest pain lage, toh turant doctor se milo.",
-        en: "For mild acidity or bloating: eat smaller meals, stay upright for 10–15 minutes after eating, and limit spicy/oily foods and late caffeine. Seek urgent care if pain is severe or involves the chest."
-      },
-      {
-        match: ["headache", "sar dard", "sardard", "migraine", "sir dard"],
-        hi: "Normal sar dard ke liye:\n• Ek glass paani piyo (dehydration common wajah hai)\n• 15 min screen se break lo aur shaant jagah aaram karo\n• Neend poori ho rahi hai ya nahi dekho\n\nAchanak bahut tez sar dard, bukhar ya dhundhla dikhna ho toh turant doctor dikhao.",
-        en: "For a mild headache: drink a glass of water, step away from screens, and rest in a quiet dim space. Seek prompt care for a sudden severe headache, fever, or vision changes."
-      },
-      {
-        match: ["fever", "bukhar", "cold", "cough", "khansi", "jukam", "zukaam", "sardi"],
-        hi: "Halke bukhar/jukam mein:\n• Poora aaram aur zyada warm fluids (paani, soup)\n• Garam paani se gargle gale ke dard mein aaram deta hai\n• 3 din se zyada bukhar, saans lene mein dikkat ya chest pain ho toh doctor ko turant dikhao.",
-        en: "For mild cold or fever: rest well, sip warm fluids, and try warm salt-water gargles for throat comfort. See a doctor for fever lasting over 3 days, trouble breathing, or chest pain."
-      },
-      {
-        match: ["joint", "knee", "back pain", "kamar", "ghutn", "neck", "stretch", "eye", "aankh"],
-        hi: "Jodon/kamar/neck aaram ke liye:\n• Lambe samay tak ek position mein na baitho — har 45 min mein 2 min chalo\n• Screen ke liye 20-20-20 rule (har 20 min, 20 feet door, 20 sec dekho)\n• Halka warm compress aur gentle shoulder rolls helpful hain.",
-        en: "For stiffness or eye strain: move gently every 45 minutes, try gentle shoulder rolls or a warm compress, and use the 20-20-20 rule for screens (every 20 min, look 20 ft away for 20 sec)."
-      },
-      {
-        match: ["tired", "fatigue", "thakan", "kamzori", "energy"],
-        hi: "Roz thakan mehsoos ho rahi ho toh paani, neend aur khane mein protein check karo. Agar 2 hafte se zyada chale, toh doctor se **iron, Vitamin B12, Vitamin D aur thyroid** test ke baare mein poochna achha hota hai.",
-        en: "Check hydration, sleep, and protein intake first. If tiredness lasts more than two weeks, ask your doctor about checking iron, Vitamin B12, Vitamin D, or thyroid levels."
-      },
-      {
-        match: ["diet", "nutrition", "khana", "meal", "snack", "food", "protein"],
-        hi: "Simple balanced plate formula:\n• Aadhi plate: rang-birangi sabzi/fruit\n• 1/4 plate: protein (dal, anda, fish, paneer, chana)\n• 1/4 plate: whole grain (roti, brown rice, oats)\n\nHealthy snacks: bhune chane, unsalted nuts, dahi ya apple.",
-        en: "A simple balanced plate: half colorful vegetables/fruit, one quarter lean protein (beans, lentils, eggs, fish, yogurt, tofu), and one quarter whole grains."
-      },
-      {
-        match: ["doctor", "emergency", "chest pain", "saans", "dizzy", "chakkar", "stroke", "seene"],
-        hi: "Turant emergency medical help lo agar ho:\n• Seene mein dard ya dabav\n• Saans lene mein dikkat\n• Achanak chehre/haath/pair mein kamzori ya behoshi\n• Bolne mein dikkat ya bahut tez sar dard\n\nWait mat karo — sidha emergency care jao.",
-        en: "Seek immediate emergency care for chest pain or pressure, trouble breathing, sudden weakness or numbness, confusion, trouble speaking, fainting, or a sudden severe headache."
+    // Auto-discover the newest generateContent Gemini model available for this API key
+    const discovered = await discoverGeminiModel(apiKey);
+    if (discovered && !tried.has(discovered)) {
+      const payload = {
+        systemInstruction: baseSystem,
+        contents: baseContents,
+        generationConfig: { temperature: 0.7, maxOutputTokens: 1024 }
+      };
+      const text = await callGeminiModel(discovered, payload, apiKey);
+      if (keyOverride === null) {
+        state.geminiModel = discovered;
+        saveState();
       }
-    ];
-
-    const found = knowledge.find((k) => k.match.some((word) => q.includes(word)));
-    if (found) {
-      return hi ? found.hi : found.en;
+      return { text, model: discovered };
     }
 
-    // Varied natural honest responses when topic isn't in offline guide yet
-    const shortUnknownHi = [
-      `Samajh gaya — "${raw.slice(0, 60)}" ke baare mein pooch rahe ho.\n\nAbhi main offline **Basic Guide** mode mein hoon, isliye har open sawal ka AI jaisa jawab nahi de pa raha. Upar **Connect Live AI** dabao aur apni free Gemini key lagao — phir bilkul real Gemini jaisi baat hogi!\n\nTab tak BP, sugar, dawai timing, acidity, sardard, neend ya walk pooch sakte ho.`,
-      `Achha sawal hai! Lekin bina Live AI ke mere paas sirf basic health guide hai.\n\nAgar tum real Gemini AI ki tarah kisi bhi topic par baat karna chahte ho, upar **Connect Live AI** button par tap karke 30 sec mein connect kar lo.`
-    ];
-    const shortUnknownEn = [
-      `I hear you asking about "${raw.slice(0, 60)}".\n\nRight now I'm running in offline **Basic Guide** mode, so I can only answer common health topics. Tap **Connect Live AI** at the top to plug in a free Gemini key for full real AI conversations!`,
-      `Good question! Without Live AI connected, I'm limited to a built-in health guide (BP, HbA1c, cholesterol, medicine timing, walking, sleep, acidity, headaches, diet).\n\nTap **Connect Live AI** above for full Gemini AI answers on anything.`
-    ];
-    const pool = hi ? shortUnknownHi : shortUnknownEn;
-    return pool[fallbackCounter++ % pool.length];
+    throw lastErr || new Error("No working Gemini model found for this API key.");
   }
 
-  function openLiveAiModal() {
+  function makeApiKeyForm(onSuccess, showDisconnect = false) {
+    let visible = false;
     const keyInput = el("input", {
       type: "password",
       value: state.geminiApiKey,
-      placeholder: "AIza... (paste your free Gemini API key)",
+      placeholder: "Paste your Gemini API key here",
       maxlength: "160",
       autocomplete: "off",
+      autocapitalize: "none",
+      spellcheck: "false",
       "aria-label": "Gemini API key"
     });
-    const proxyInput = el("input", {
-      type: "url",
-      value: state.aiProxyUrl,
-      placeholder: "https://your-proxy.workers.dev (optional)",
-      maxlength: "300",
-      autocomplete: "off",
-      "aria-label": "Optional HTTPS proxy URL"
+
+    const toggleEyeBtn = el("button", {
+      type: "button",
+      className: "btn secondary",
+      style: "min-height:48px; padding:0 12px; font-size:0.8rem;",
+      text: "Show",
+      onClick: () => {
+        visible = !visible;
+        keyInput.type = visible ? "text" : "password";
+        toggleEyeBtn.textContent = visible ? "Hide" : "Show";
+      }
     });
 
-    const closeModal = () => {
-      modalRoot.textContent = "";
-      modalRoot.classList.add("hidden");
-    };
+    const pasteBtn = el("button", {
+      type: "button",
+      className: "btn secondary",
+      style: "min-height:48px; padding:0 12px; font-size:0.8rem;",
+      text: "Paste",
+      onClick: async () => {
+        try {
+          if (!navigator.clipboard || !navigator.clipboard.readText) {
+            showToast("Input par long-press karke Paste karo.");
+            keyInput.focus();
+            return;
+          }
+          const clip = await navigator.clipboard.readText();
+          const cleaned = cleanApiKeyInput(clip);
+          if (!cleaned) {
+            showToast("Clipboard khali hai. Pehle key copy karo.");
+            return;
+          }
+          keyInput.value = cleaned;
+          showToast("Key pasted! Ab Connect dabao.");
+        } catch {
+          showToast("Input par long-press karke Paste karo.");
+          keyInput.focus();
+        }
+      }
+    });
 
     const statusBox = el("div", {
       className: lastAiError ? "error-note" : "hidden",
       text: lastAiError || ""
     });
 
-    const saveBtn = el("button", {
+    const connectBtn = el("button", {
       type: "button",
       className: "btn grow",
-      text: "Test & Connect AI"
+      text: "Connect Gemini"
     });
 
-    saveBtn.onclick = async () => {
-      const rawProxy = proxyInput.value.trim().replace(/^["']|["']$/g, "").slice(0, 300);
-      const cleanKey = keyInput.value.trim().replace(/^["']|["']$/g, "").slice(0, 160);
-      if (rawProxy && !/^https:\/\//i.test(rawProxy)) {
+    connectBtn.onclick = async () => {
+      const cleanKey = cleanApiKeyInput(keyInput.value);
+      keyInput.value = cleanKey;
+      if (cleanKey.length < 20) {
         statusBox.className = "error-note";
-        statusBox.textContent = "Proxy URL https:// se start hona chahiye.";
-        return;
-      }
-      if (!rawProxy && cleanKey.length < 16) {
-        statusBox.className = "error-note";
-        statusBox.textContent = "Valid Gemini API key (Box #1) ya HTTPS Proxy URL (Box #2) daalo.";
+        statusBox.textContent = "Poori Gemini API key paste karo (Google AI Studio se).";
         return;
       }
 
-      saveBtn.disabled = true;
-      saveBtn.textContent = "Testing connection…";
+      connectBtn.disabled = true;
+      connectBtn.textContent = "Connecting…";
       statusBox.className = "hidden";
       statusBox.textContent = "";
 
       try {
-        await requestLiveAiReply([], "Reply with just OK.", { apiKey: cleanKey, proxyUrl: rawProxy });
+        const res = await requestLiveAiReply([], "Reply with just OK.", cleanKey);
         state.geminiApiKey = cleanKey;
-        state.aiProxyUrl = rawProxy;
-        state.aiMode = "online";
+        state.geminiModel = res.model;
         lastAiError = null;
         saveState();
-        closeModal();
-        showToast("Gemini Live verified & connected!");
-        render();
+        showToast("Gemini Live connected!");
+        if (onSuccess) onSuccess();
+        else render();
       } catch (err) {
-        saveBtn.disabled = false;
-        saveBtn.textContent = "Test & Connect AI";
-        const msg = err?.message || "Connection failed.";
-        const hint = /403|referrer|restriction/i.test(msg)
-          ? " (Google AI Studio mein API key restrictions check karo.)"
-          : /proxy|failed to fetch|cors/i.test(msg)
-          ? " (Proxy URL / CORS ya internet check karo.)"
-          : "";
+        connectBtn.disabled = false;
+        connectBtn.textContent = "Connect Gemini";
         statusBox.className = "error-note";
-        statusBox.textContent = `Live test failed: ${msg}${hint}`;
+        statusBox.textContent = friendlyGeminiError(err);
       }
     };
 
-    const sheet = el("div", { className: "card featured modal-sheet stack" }, [
-      el("div", { className: "row-between" }, [
-        el("div", { className: "row", style: "gap:10px;" }, [
-          geminiSparkle(false, false),
-          el("h2", { text: "Connect Real Gemini AI" })
-        ]),
-        el("button", { type: "button", className: "icon-btn", "aria-label": "Close", onClick: closeModal }, iconSvg("close", "ic-sm", "currentColor"))
-      ]),
-      el("p", {
-        className: "muted",
-        text: "GitHub Pages ek static website hai, isliye security ke liye API key server par nahi rakhi ja sakti. Apni free personal Gemini key neeche paste karo — yeh sirf TUMHARE phone/browser mein save hoti hai (GitHub par kabhi upload nahi hoti)."
-      }),
+    keyInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        connectBtn.click();
+      }
+    });
+
+    return el("div", { className: "stack-sm" }, [
       el("a", {
         href: "https://aistudio.google.com/apikey",
         target: "_blank",
@@ -763,37 +670,61 @@
         style: "width:fit-content;"
       }, [
         iconSvg("external", "ic-sm", "currentColor"),
-        el("span", { text: "Get Free Gemini API Key (Google AI Studio)" })
+        el("span", { text: "1. Get Free Gemini API Key" })
       ]),
       el("div", { className: "field" }, [
-        el("label", { text: "1. Gemini API Key (paste here)" }),
-        keyInput
-      ]),
-      el("div", { className: "field" }, [
-        el("label", { text: "2. Ya Custom HTTPS Proxy URL (optional)" }),
-        proxyInput
+        el("label", { text: "2. Paste API Key (sirf tumhare browser mein save hogi)" }),
+        el("div", { className: "row", style: "gap:6px;" }, [
+          el("div", { className: "grow" }, keyInput),
+          pasteBtn,
+          toggleEyeBtn
+        ])
       ]),
       statusBox,
       el("div", { className: "row" }, [
-        isLiveAiConfigured()
+        showDisconnect && isLiveAiConfigured()
           ? el("button", {
               type: "button",
               className: "btn secondary",
-              text: "Disconnect",
+              text: "Remove Key",
               onClick: () => {
                 state.geminiApiKey = "";
-                state.aiProxyUrl = "";
-                state.aiMode = "offline";
+                state.geminiModel = "";
                 lastAiError = null;
                 saveState();
-                closeModal();
-                showToast("Switched to Basic Guide");
-                render();
+                showToast("API key removed");
+                if (onSuccess) onSuccess();
+                else render();
               }
             })
           : null,
-        saveBtn
+        connectBtn
       ])
+    ]);
+  }
+
+  function openLiveAiModal() {
+    const closeModal = () => {
+      modalRoot.textContent = "";
+      modalRoot.classList.add("hidden");
+    };
+
+    const sheet = el("div", { className: "card featured modal-sheet stack" }, [
+      el("div", { className: "row-between" }, [
+        el("div", { className: "row", style: "gap:10px;" }, [
+          geminiSparkle(false, false),
+          el("h2", { text: "Connect Gemini Live" })
+        ]),
+        el("button", { type: "button", className: "icon-btn", "aria-label": "Close", onClick: closeModal }, iconSvg("close", "ic-sm", "currentColor"))
+      ]),
+      el("p", {
+        className: "muted",
+        text: "Koi proxy server nahi chahiye — sirf apni free Gemini API key paste karo aur real Gemini AI seedha chalega."
+      }),
+      makeApiKeyForm(() => {
+        closeModal();
+        render();
+      }, true)
     ]);
 
     modalRoot.textContent = "";
@@ -1084,27 +1015,23 @@
 
     if (!live) {
       scrollArea.appendChild(
-        el("div", { className: "connect-banner" }, [
-          iconSvg("key", "ic-sm", "var(--accent)"),
-          el("p", {
-            className: "grow",
-            text: state.language === "hinglish"
-              ? "Abhi Basic Guide chal raha hai. Real Gemini AI ke liye free key connect karo."
-              : "Running in Basic Guide mode. Connect a free key for real Gemini AI."
-          }),
-          el("button", {
-            type: "button",
-            className: "connect-cta",
-            text: "Connect AI",
-            onClick: openLiveAiModal
-          })
+        el("div", { className: "gemini-welcome" }, [
+          el("div", {}, [
+            el("p", {
+              className: "gemini-hello gemini-gradient-text",
+              text: `Hello, ${state.name || "Friend"}`
+            }),
+            el("p", {
+              className: "gemini-sub",
+              text: "Real Gemini AI shuru karne ke liye sirf apni free API key lagao."
+            })
+          ]),
+          el("div", { className: "card featured stack-sm", style: "width:100%;" }, [
+            makeApiKeyForm(() => render(), false)
+          ])
         ])
       );
-    }
-
-    // Note: lastAiError is now pinned right inside .gemini-dock so scrolled users always see it.
-
-    if (history.length === 0) {
+    } else if (history.length === 0) {
       const grid = el("div", { className: "gemini-suggest-grid" });
       cards.forEach((c) => {
         grid.appendChild(
@@ -1243,7 +1170,7 @@
               onClick: openLiveAiModal
             }, [
               el("span", { className: "status-dot" }),
-              el("span", { text: live ? "Gemini Live" : "Basic Guide" })
+              el("span", { text: live ? "Gemini Live" : "Add API Key" })
             ])
           ])
         ]),
@@ -1293,12 +1220,21 @@
       // Pinned Gemini-style bottom composer dock
       el("div", { className: "gemini-dock" }, [
         lastAiError
-          ? el("div", { className: "error-note row-between", style: "margin-bottom:4px;" }, [
+          ? el("div", { className: "error-note row-between", style: "margin-bottom:4px; gap:8px;" }, [
               el("span", { className: "grow", text: lastAiError }),
               el("button", {
                 type: "button",
                 className: "g-action-btn",
-                text: "Fix AI",
+                text: "Retry",
+                onClick: () => {
+                  const lastUser = [...(state.messages || [])].reverse().find((m) => m.role === "user");
+                  if (lastUser) sendChat(lastUser.text, true);
+                }
+              }),
+              el("button", {
+                type: "button",
+                className: "g-action-btn",
+                text: "Key",
                 onClick: openLiveAiModal
               })
             ])
@@ -1337,46 +1273,42 @@
     });
   }
 
-  async function sendChat(rawText) {
+  async function sendChat(rawText, isRetry = false) {
     const clean = String(rawText || "").trim().slice(0, 1000);
     if (!clean || isAiThinking) return;
-    if (!Array.isArray(state.messages)) state.messages = [];
-    const prior = [...state.messages];
-    lastAiError = null;
-    state.messages.push({ role: "user", text: clean });
-    saveState();
 
-    if (isLiveAiConfigured()) {
-      isAiThinking = true;
-      render();
-      scrollChatToBottom();
-      try {
-        const liveReply = await requestLiveAiReply(prior, clean);
-        state.messages.push({ role: "model", text: liveReply });
-        saveState();
-        isAiThinking = false;
-        render();
-        scrollChatToBottom();
-        if (state.autoSpeak) toggleSpeak(state.messages.length - 1, liveReply);
-        return;
-      } catch (err) {
-        isAiThinking = false;
-        lastAiError = `Live Gemini error: ${err?.message || "Check API key or internet."}`;
-        const fallback = generateSmartGuideReply(clean);
-        state.messages.push({ role: "model", text: fallback });
-        saveState();
-        render();
-        scrollChatToBottom();
-        return;
-      }
+    if (!isLiveAiConfigured()) {
+      showToast("Pehle apni free Gemini API key connect karo.");
+      openLiveAiModal();
+      return;
     }
 
-    const reply = generateSmartGuideReply(clean);
-    state.messages.push({ role: "model", text: reply });
-    saveState();
+    if (!Array.isArray(state.messages)) state.messages = [];
+    const prior = isRetry ? state.messages.slice(0, -1) : [...state.messages];
+    lastAiError = null;
+    if (!isRetry) {
+      state.messages.push({ role: "user", text: clean });
+      saveState();
+    }
+
+    isAiThinking = true;
     render();
     scrollChatToBottom();
-    if (state.autoSpeak) toggleSpeak(state.messages.length - 1, reply);
+
+    try {
+      const res = await requestLiveAiReply(prior, clean);
+      state.messages.push({ role: "model", text: res.text });
+      saveState();
+      isAiThinking = false;
+      render();
+      scrollChatToBottom();
+      if (state.autoSpeak) toggleSpeak(state.messages.length - 1, res.text);
+    } catch (err) {
+      isAiThinking = false;
+      lastAiError = friendlyGeminiError(err);
+      render();
+      scrollChatToBottom();
+    }
   }
 
   function renderSettings() {
