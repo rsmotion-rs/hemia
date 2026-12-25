@@ -402,12 +402,32 @@
     );
   }
 
-  async function callGeminiModel(model, payload) {
+  function sanitizeGeminiHistory(history) {
+    const cleaned = [];
+    (Array.isArray(history) ? history : []).slice(-10).forEach((m) => {
+      const text = String(m?.text || "").trim().slice(0, 1200);
+      if (!text) return;
+      const role = m?.role === "user" ? "user" : "model";
+      if (cleaned.length === 0 && role === "model") return;
+      const prev = cleaned[cleaned.length - 1];
+      if (prev && prev.role === role) {
+        prev.parts[0].text = `${prev.parts[0].text}\n${text}`.slice(0, 2000);
+      } else {
+        cleaned.push({ role, parts: [{ text }] });
+      }
+    });
+    if (cleaned.length > 0 && cleaned[cleaned.length - 1].role === "user") {
+      cleaned.pop();
+    }
+    return cleaned;
+  }
+
+  async function callGeminiModel(model, payload, apiKey) {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-goog-api-key": state.geminiApiKey
+        "x-goog-api-key": apiKey
       },
       body: JSON.stringify(payload)
     });
@@ -423,19 +443,23 @@
     }
     const data = await res.json();
     const parts = data?.candidates?.[0]?.content?.parts;
-    const text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("").trim() : "";
-    if (!text) throw new Error("Empty response from Gemini");
+    const text = Array.isArray(parts)
+      ? parts.filter((p) => !p.thought).map((p) => p.text || "").join("").trim()
+      : "";
+    if (!text) {
+      const finish = data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason || "no text";
+      throw new Error(`Empty response from Gemini (${finish})`);
+    }
     return text;
   }
 
-  async function requestLiveAiReply(history, userPrompt) {
-    const recent = history.slice(-10).map((m) => ({
-      role: m.role === "user" ? "user" : "model",
-      parts: [{ text: String(m.text || "").slice(0, 1200) }]
-    }));
+  async function requestLiveAiReply(history, userPrompt, overrides = null) {
+    const apiKey = overrides ? overrides.apiKey : state.geminiApiKey;
+    const proxyUrl = overrides ? overrides.proxyUrl : state.aiProxyUrl;
+    const recent = sanitizeGeminiHistory(history);
 
-    if (/^https:\/\//i.test(state.aiProxyUrl)) {
-      const res = await fetch(state.aiProxyUrl, {
+    if (/^https:\/\//i.test(proxyUrl)) {
+      const res = await fetch(proxyUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -445,25 +469,48 @@
           history: recent
         })
       });
-      if (!res.ok) throw new Error(`Proxy error (${res.status})`);
+      if (!res.ok) {
+        let detail = `Proxy error (${res.status})`;
+        try {
+          const errJson = await res.json();
+          if (errJson?.error) detail = `${detail}: ${errJson.error}`;
+        } catch {}
+        throw new Error(detail);
+      }
       const data = await res.json();
       const text = data.reply || data.text || data?.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!text) throw new Error("Empty proxy response");
       return String(text).trim();
     }
 
-    const payload = {
-      systemInstruction: { parts: [{ text: buildSystemPrompt() }] },
-      contents: [...recent, { role: "user", parts: [{ text: userPrompt }] }],
-      generationConfig: { temperature: 0.7, maxOutputTokens: 520 }
-    };
+    const baseContents = [...recent, { role: "user", parts: [{ text: userPrompt }] }];
+    const baseSystem = { parts: [{ text: buildSystemPrompt() }] };
+    const candidates = [
+      { model: "gemini-2.5-flash", useThinkingOff: true },
+      { model: "gemini-2.0-flash", useThinkingOff: false },
+      { model: "gemini-2.5-flash-lite", useThinkingOff: false }
+    ];
 
-    try {
-      return await callGeminiModel("gemini-2.5-flash", payload);
-    } catch (e) {
-      if (e.status === 401 || e.status === 403 || e.status === 400) throw e;
-      return await callGeminiModel("gemini-2.0-flash", payload);
+    let lastErr = null;
+    for (const entry of candidates) {
+      const generationConfig = entry.useThinkingOff
+        ? { temperature: 0.7, maxOutputTokens: 1024, thinkingConfig: { thinkingBudget: 0 } }
+        : { temperature: 0.7, maxOutputTokens: 1024 };
+      const payload = {
+        systemInstruction: baseSystem,
+        contents: baseContents,
+        generationConfig
+      };
+      try {
+        return await callGeminiModel(entry.model, payload, apiKey);
+      } catch (e) {
+        lastErr = e;
+        if (e.status === 401 || e.status === 403 || /api[_ ]?key/i.test(e.message || "")) {
+          throw e;
+        }
+      }
     }
+    throw lastErr || new Error("Could not reach Gemini AI");
   }
 
   // Smart conversational offline guide (supports Hinglish + English, never repeats blindly)
@@ -642,6 +689,60 @@
       modalRoot.classList.add("hidden");
     };
 
+    const statusBox = el("div", {
+      className: lastAiError ? "error-note" : "hidden",
+      text: lastAiError || ""
+    });
+
+    const saveBtn = el("button", {
+      type: "button",
+      className: "btn grow",
+      text: "Test & Connect AI"
+    });
+
+    saveBtn.onclick = async () => {
+      const rawProxy = proxyInput.value.trim().replace(/^["']|["']$/g, "").slice(0, 300);
+      const cleanKey = keyInput.value.trim().replace(/^["']|["']$/g, "").slice(0, 160);
+      if (rawProxy && !/^https:\/\//i.test(rawProxy)) {
+        statusBox.className = "error-note";
+        statusBox.textContent = "Proxy URL https:// se start hona chahiye.";
+        return;
+      }
+      if (!rawProxy && cleanKey.length < 16) {
+        statusBox.className = "error-note";
+        statusBox.textContent = "Valid Gemini API key (Box #1) ya HTTPS Proxy URL (Box #2) daalo.";
+        return;
+      }
+
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Testing connection…";
+      statusBox.className = "hidden";
+      statusBox.textContent = "";
+
+      try {
+        await requestLiveAiReply([], "Reply with just OK.", { apiKey: cleanKey, proxyUrl: rawProxy });
+        state.geminiApiKey = cleanKey;
+        state.aiProxyUrl = rawProxy;
+        state.aiMode = "online";
+        lastAiError = null;
+        saveState();
+        closeModal();
+        showToast("Gemini Live verified & connected!");
+        render();
+      } catch (err) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Test & Connect AI";
+        const msg = err?.message || "Connection failed.";
+        const hint = /403|referrer|restriction/i.test(msg)
+          ? " (Google AI Studio mein API key restrictions check karo.)"
+          : /proxy|failed to fetch|cors/i.test(msg)
+          ? " (Proxy URL / CORS ya internet check karo.)"
+          : "";
+        statusBox.className = "error-note";
+        statusBox.textContent = `Live test failed: ${msg}${hint}`;
+      }
+    };
+
     const sheet = el("div", { className: "card featured modal-sheet stack" }, [
       el("div", { className: "row-between" }, [
         el("div", { className: "row", style: "gap:10px;" }, [
@@ -672,6 +773,7 @@
         el("label", { text: "2. Ya Custom HTTPS Proxy URL (optional)" }),
         proxyInput
       ]),
+      statusBox,
       el("div", { className: "row" }, [
         isLiveAiConfigured()
           ? el("button", {
@@ -690,27 +792,7 @@
               }
             })
           : null,
-        el("button", {
-          type: "button",
-          className: "btn grow",
-          text: "Save & Connect AI",
-          onClick: () => {
-            const rawProxy = proxyInput.value.trim().slice(0, 300);
-            if (rawProxy && !/^https:\/\//i.test(rawProxy)) {
-              showToast("Proxy URL https:// se start hona chahiye.");
-              return;
-            }
-            const cleanKey = keyInput.value.trim().slice(0, 160);
-            state.geminiApiKey = cleanKey;
-            state.aiProxyUrl = rawProxy;
-            state.aiMode = cleanKey.length >= 16 || /^https:\/\//i.test(rawProxy) ? "online" : "offline";
-            lastAiError = null;
-            saveState();
-            closeModal();
-            showToast(isLiveAiConfigured() ? "Live Gemini AI connected!" : "Saved — please paste a valid key.");
-            render();
-          }
-        })
+        saveBtn
       ])
     ]);
 
@@ -1020,19 +1102,7 @@
       );
     }
 
-    if (lastAiError) {
-      scrollArea.appendChild(
-        el("div", { className: "error-note row-between" }, [
-          el("span", { text: lastAiError }),
-          el("button", {
-            type: "button",
-            className: "g-action-btn",
-            text: "Fix",
-            onClick: openLiveAiModal
-          })
-        ])
-      );
-    }
+    // Note: lastAiError is now pinned right inside .gemini-dock so scrolled users always see it.
 
     if (history.length === 0) {
       const grid = el("div", { className: "gemini-suggest-grid" });
@@ -1222,6 +1292,17 @@
 
       // Pinned Gemini-style bottom composer dock
       el("div", { className: "gemini-dock" }, [
+        lastAiError
+          ? el("div", { className: "error-note row-between", style: "margin-bottom:4px;" }, [
+              el("span", { className: "grow", text: lastAiError }),
+              el("button", {
+                type: "button",
+                className: "g-action-btn",
+                text: "Fix AI",
+                onClick: openLiveAiModal
+              })
+            ])
+          : null,
         quickChips,
         el("div", { className: "gemini-composer" }, [
           input,
