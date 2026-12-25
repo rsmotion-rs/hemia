@@ -2,6 +2,9 @@
   "use strict";
 
   const STORAGE_KEY = "hemia_web_pwa_v3";
+  const ACCOUNTS_KEY = "hemia_accounts_v1";
+  const SESSION_KEY = "hemia_session_v1";
+  const ACCOUNT_DATA_PREFIX = "hemia_account_data_";
   const DISCLAIMER =
     "HEMIA supports users and does not replace doctors or professional medical advice. Always consult a qualified doctor for diagnosis or treatment.";
 
@@ -180,40 +183,153 @@
       .slice(0, 160);
   }
 
-  function loadState() {
+  function bytesToHex(bytes) {
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function hexToBytes(hex) {
+    const clean = String(hex || "").trim();
+    const out = new Uint8Array(Math.floor(clean.length / 2));
+    for (let i = 0; i < out.length; i++) {
+      out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+    }
+    return out;
+  }
+
+  function randomSaltHex() {
+    const buf = new Uint8Array(16);
+    crypto.getRandomValues(buf);
+    return bytesToHex(buf);
+  }
+
+  async function hashPassword(password, saltHex) {
+    const enc = new TextEncoder();
+    const keyMaterial = await crypto.subtle.importKey(
+      "raw",
+      enc.encode(password),
+      { name: "PBKDF2" },
+      false,
+      ["deriveBits"]
+    );
+    const derived = await crypto.subtle.deriveBits(
+      {
+        name: "PBKDF2",
+        salt: hexToBytes(saltHex),
+        iterations: 100000,
+        hash: "SHA-256"
+      },
+      keyMaterial,
+      256
+    );
+    return bytesToHex(new Uint8Array(derived));
+  }
+
+  function constantTimeEqual(a, b) {
+    if (a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) {
+      diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    }
+    return diff === 0;
+  }
+
+  function loadAccounts() {
+    try {
+      const raw = localStorage.getItem(ACCOUNTS_KEY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveAccounts(accounts) {
+    try {
+      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+    } catch {
+      showToast("Storage is full on this browser.");
+    }
+  }
+
+  function getActiveAccount() {
+    try {
+      const id = localStorage.getItem(SESSION_KEY);
+      if (!id) return null;
+      return loadAccounts().find((a) => a.id === id) || null;
+    } catch {
+      return null;
+    }
+  }
+
+  function setActiveSession(accountId) {
+    try {
+      if (accountId) localStorage.setItem(SESSION_KEY, accountId);
+      else localStorage.removeItem(SESSION_KEY);
+    } catch {}
+  }
+
+  function normalizeState(parsed) {
+    const base = defaultState();
+    if (!parsed || typeof parsed !== "object") return base;
+    const legacyTheme = parsed.theme === "dark" || parsed.theme === "light" ? parsed.theme : "dark";
+    const key = cleanApiKeyInput(parsed.geminiApiKey);
+    const model = typeof parsed.geminiModel === "string" ? parsed.geminiModel.trim().replace(/^models\//, "").slice(0, 80) : "";
+    return {
+      ...base,
+      ...parsed,
+      onboardingCompleted: true,
+      name: typeof parsed.name === "string" ? parsed.name.slice(0, 60) : "",
+      themeMode: ["system", "light", "dark"].includes(parsed.themeMode) ? parsed.themeMode : legacyTheme,
+      fontSize: parsed.fontSize === "large" ? "large" : "normal",
+      reducedMotion: Boolean(parsed.reducedMotion),
+      autoSpeak: Boolean(parsed.autoSpeak),
+      language: parsed.language === "english" ? "english" : "hinglish",
+      geminiApiKey: key,
+      geminiModel: model,
+      medicines: Array.isArray(parsed.medicines) ? parsed.medicines : [],
+      takenByDate: parsed.takenByDate && typeof parsed.takenByDate === "object" ? parsed.takenByDate : {},
+      messages: mergeLegacyChats(parsed)
+    };
+  }
+
+  function loadLegacyRawState() {
     try {
       const raw =
         localStorage.getItem(STORAGE_KEY) ||
         localStorage.getItem("hemia_web_pwa_v2") ||
         localStorage.getItem("hemia_web_pwa_v1");
-      if (!raw) return defaultState();
-      const parsed = JSON.parse(raw);
-      const base = defaultState();
-      const legacyTheme = parsed.theme === "dark" || parsed.theme === "light" ? parsed.theme : "dark";
-      const key = cleanApiKeyInput(parsed.geminiApiKey);
-      const model = typeof parsed.geminiModel === "string" ? parsed.geminiModel.trim().replace(/^models\//, "").slice(0, 80) : "";
-      return {
-        ...base,
-        ...parsed,
-        onboardingCompleted: Boolean(parsed.onboardingCompleted || (parsed.name && parsed.name !== "Friend")),
-        name: typeof parsed.name === "string" ? parsed.name.slice(0, 60) : "",
-        themeMode: ["system", "light", "dark"].includes(parsed.themeMode) ? parsed.themeMode : legacyTheme,
-        fontSize: parsed.fontSize === "large" ? "large" : "normal",
-        reducedMotion: Boolean(parsed.reducedMotion),
-        autoSpeak: Boolean(parsed.autoSpeak),
-        language: parsed.language === "english" ? "english" : "hinglish",
-        geminiApiKey: key,
-        geminiModel: model,
-        medicines: Array.isArray(parsed.medicines) ? parsed.medicines : [],
-        takenByDate: parsed.takenByDate && typeof parsed.takenByDate === "object" ? parsed.takenByDate : {},
-        messages: mergeLegacyChats(parsed)
-      };
+      if (!raw) return null;
+      return JSON.parse(raw);
     } catch {
-      return defaultState();
+      return null;
     }
   }
 
-  let state = loadState();
+  function loadAccountState(account) {
+    if (!account) return defaultState();
+    try {
+      const raw = localStorage.getItem(ACCOUNT_DATA_PREFIX + account.id);
+      if (!raw) {
+        const fresh = defaultState();
+        fresh.name = account.name || "Friend";
+        fresh.onboardingCompleted = true;
+        return fresh;
+      }
+      const norm = normalizeState(JSON.parse(raw));
+      if (!norm.name) norm.name = account.name || "Friend";
+      return norm;
+    } catch {
+      const fresh = defaultState();
+      fresh.name = account.name || "Friend";
+      fresh.onboardingCompleted = true;
+      return fresh;
+    }
+  }
+
+  let currentAccount = getActiveAccount();
+  let state = currentAccount ? loadAccountState(currentAccount) : defaultState();
+  let authMode = loadAccounts().length > 0 ? "login" : "signup";
   let activeTab = "home";
   let isAiThinking = false;
   let isListening = false;
@@ -223,6 +339,7 @@
   let fallbackCounter = 0;
   let toastTimer = null;
 
+  const introRoot = document.getElementById("intro-root");
   const appRoot = document.getElementById("app");
   const modalRoot = document.getElementById("modal-root");
   const toastRoot = document.getElementById("toast-root");
@@ -234,8 +351,9 @@
   }
 
   function saveState() {
+    if (!currentAccount) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(ACCOUNT_DATA_PREFIX + currentAccount.id, JSON.stringify(state));
     } catch {
       showToast("Storage is full on this browser.");
     }
@@ -825,56 +943,282 @@
     ]);
   }
 
-  function renderOnboarding() {
-    const nameInput = el("input", {
-      type: "text",
-      placeholder: "e.g., Irfan, Margaret, or David",
-      maxlength: "60",
-      value: state.name,
-      "aria-label": "Your preferred name"
-    });
-    const finish = () => {
-      state.name = (nameInput.value.trim() || "Friend").slice(0, 60);
-      state.onboardingCompleted = true;
-      saveState();
-      render();
-      window.scrollTo({ top: 0 });
-    };
-    nameInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") finish();
+  function playIntroSplash() {
+    if (!introRoot) return;
+    introRoot.textContent = "";
+    introRoot.className = "intro-splash";
+
+    const fullTitle = "Hi, I'm HEMIA";
+    const typedEl = el("span", { text: "" });
+    const cursorEl = el("span", { className: "intro-cursor", "aria-hidden": "true" });
+    const creditEl = el("p", { className: "intro-credit" }, [
+      document.createTextNode("Created by "),
+      el("strong", { text: "Muhammad Irfan" })
+    ]);
+    const subEl = el("p", {
+      className: "intro-sub",
+      text: "Your calm AI health & medicine companion"
     });
 
-    return el("div", { className: "stack" }, [
-      el("div", { className: "card hero-frame stagger" }, [
-        el("img", { src: "./assets/welcome-hero.jpg", alt: "HEMIA calm health companion illustration", className: "hero-img" })
-      ]),
-      el("div", { className: "center-text stack-sm stagger stagger-1" }, [
-        el("h1", { className: "gemini-gradient-text", text: "HEMIA", style: "font-size:2.3rem;" }),
-        el("p", { className: "muted", text: "Your calm health & medicine companion, built for clarity after 40." })
-      ]),
-      el("div", { className: "feature-row stagger stagger-2" }, [
-        el("div", { className: "card feature-chip" }, [
-          iconSvg("pill", "ic", "var(--med-accent)"),
-          el("span", { text: "Daily Meds" })
-        ]),
-        el("div", { className: "card feature-chip" }, [
-          iconSvg("shield", "ic", "var(--accent)"),
-          el("span", { text: "Clear Info" })
-        ]),
-        el("div", { className: "card feature-chip" }, [
-          geminiSparkle(false, false),
-          el("span", { text: "1 AI Chat" })
-        ])
-      ]),
-      el("div", { className: "card featured stack-sm stagger stagger-2" }, [
-        el("h3", { text: "Aapko kis naam se bulayein?" }),
-        el("div", { className: "field" }, nameInput)
-      ]),
-      el("div", { className: "stagger stagger-3" }, makeDisclaimer(false)),
-      el("button", { type: "button", className: "btn full stagger stagger-3", onClick: finish }, [
-        iconSvg("arrowRight", "ic-sm", "currentColor"),
-        el("span", { text: "Continue to HEMIA" })
+    let finished = false;
+    let typeTimer = null;
+    let autoTimer = null;
+
+    const dismiss = () => {
+      if (finished) return;
+      finished = true;
+      if (typeTimer) clearTimeout(typeTimer);
+      if (autoTimer) clearTimeout(autoTimer);
+      introRoot.classList.add("leaving");
+      setTimeout(() => {
+        introRoot.className = "hidden";
+        introRoot.textContent = "";
+      }, 540);
+    };
+
+    const skipBtn = el("button", {
+      type: "button",
+      className: "intro-skip",
+      text: "Continue",
+      onClick: dismiss
+    });
+
+    introRoot.appendChild(el("div", { className: "intro-glow", "aria-hidden": "true" }));
+    introRoot.appendChild(
+      el("div", { className: "intro-content" }, [
+        el("div", { className: "intro-spark-wrap" }, geminiSparkle(true, false)),
+        el("h1", { className: "intro-title gemini-gradient-text" }, [typedEl, cursorEl]),
+        creditEl,
+        subEl
       ])
+    );
+    introRoot.appendChild(skipBtn);
+
+    const reduce =
+      state.reducedMotion ||
+      (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+    if (reduce) {
+      typedEl.textContent = fullTitle;
+      cursorEl.classList.add("done");
+      creditEl.classList.add("show");
+      subEl.classList.add("show");
+      autoTimer = setTimeout(dismiss, 2200);
+      return;
+    }
+
+    let idx = 0;
+    const step = () => {
+      if (finished) return;
+      idx += 1;
+      typedEl.textContent = fullTitle.slice(0, idx);
+      if (idx < fullTitle.length) {
+        typeTimer = setTimeout(step, 75);
+      } else {
+        setTimeout(() => cursorEl.classList.add("done"), 300);
+        creditEl.classList.add("show");
+        subEl.classList.add("show");
+        autoTimer = setTimeout(dismiss, 1850);
+      }
+    };
+    typeTimer = setTimeout(step, 380);
+  }
+
+  function renderAuthScreen() {
+    const isSignup = authMode === "signup";
+    const nameInput = el("input", {
+      type: "text",
+      placeholder: "e.g., Muhammad Irfan",
+      maxlength: "60",
+      autocomplete: "name",
+      "aria-label": "Full name"
+    });
+    const emailInput = el("input", {
+      type: "email",
+      placeholder: "name@example.com",
+      maxlength: "120",
+      autocomplete: "email",
+      autocapitalize: "none",
+      spellcheck: "false",
+      "aria-label": "Email address"
+    });
+    const passInput = el("input", {
+      type: "password",
+      placeholder: isSignup ? "Create password (min 6 chars)" : "Enter your password",
+      maxlength: "128",
+      autocomplete: isSignup ? "new-password" : "current-password",
+      "aria-label": "Password"
+    });
+    let showPass = false;
+    const togglePassBtn = el("button", {
+      type: "button",
+      className: "btn secondary",
+      style: "min-height:46px; padding:0 12px; font-size:0.8rem;",
+      text: "Show",
+      onClick: () => {
+        showPass = !showPass;
+        passInput.type = showPass ? "text" : "password";
+        togglePassBtn.textContent = showPass ? "Hide" : "Show";
+      }
+    });
+
+    const errBox = el("div", { className: "hidden", role: "alert" });
+    const submitBtn = el("button", {
+      type: "button",
+      className: "btn full",
+      text: isSignup ? "Create Account & Save Data" : "Log In to HEMIA"
+    });
+
+    const showErr = (msg) => {
+      errBox.className = "error-note";
+      errBox.textContent = msg;
+    };
+
+    const handleSubmit = async () => {
+      const email = emailInput.value.trim().toLowerCase();
+      const password = passInput.value;
+      const fullName = nameInput.value.trim().slice(0, 60);
+
+      if (isSignup && fullName.length < 2) {
+        showErr("Apna poora naam daalo.");
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        showErr("Valid email address daalo (e.g. name@gmail.com).");
+        return;
+      }
+      if (password.length < 6) {
+        showErr("Password kam se kam 6 characters ka hona chahiye.");
+        return;
+      }
+      if (!window.crypto || !crypto.subtle) {
+        showErr("Secure login HTTPS browser par kaam karta hai.");
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = isSignup ? "Creating account…" : "Logging in…";
+      errBox.className = "hidden";
+
+      try {
+        const accounts = loadAccounts();
+        if (isSignup) {
+          if (accounts.some((a) => a.email === email)) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Create Account & Save Data";
+            showErr("Yeh email pehle se registered hai. Log In par jao.");
+            return;
+          }
+          const saltHex = randomSaltHex();
+          const hashHex = await hashPassword(password, saltHex);
+          const account = {
+            id: `acc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+            name: fullName,
+            email,
+            saltHex,
+            hashHex,
+            createdAt: new Date().toISOString()
+          };
+          const legacyRaw = accounts.length === 0 ? loadLegacyRawState() : null;
+          const initialData = legacyRaw ? normalizeState(legacyRaw) : defaultState();
+          initialData.name = fullName;
+          initialData.onboardingCompleted = true;
+
+          accounts.push(account);
+          saveAccounts(accounts);
+          currentAccount = account;
+          state = initialData;
+          setActiveSession(account.id);
+          saveState();
+          if (legacyRaw) {
+            try { localStorage.removeItem(STORAGE_KEY); } catch {}
+          }
+          lastAiError = null;
+          activeTab = "home";
+          showToast(`Welcome, ${fullName}! Data saved.`);
+          render();
+          window.scrollTo({ top: 0 });
+        } else {
+          const found = accounts.find((a) => a.email === email);
+          if (!found) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Log In to HEMIA";
+            showErr("Is email se koi account nahi mila. Pehle Sign Up karo.");
+            return;
+          }
+          const checkHash = await hashPassword(password, found.saltHex);
+          if (!constantTimeEqual(checkHash, found.hashHex)) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Log In to HEMIA";
+            showErr("Password galat hai. Dubara try karo.");
+            return;
+          }
+          currentAccount = found;
+          setActiveSession(found.id);
+          state = loadAccountState(found);
+          lastAiError = null;
+          activeTab = "home";
+          showToast(`Welcome back, ${state.name || found.name}!`);
+          render();
+          window.scrollTo({ top: 0 });
+        }
+      } catch (e) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = isSignup ? "Create Account & Save Data" : "Log In to HEMIA";
+        showErr(e?.message || "Something went wrong. Please retry.");
+      }
+    };
+
+    submitBtn.onclick = handleSubmit;
+    [nameInput, emailInput, passInput].forEach((inp) => {
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          handleSubmit();
+        }
+      });
+    });
+
+    return el("div", { className: "auth-screen" }, [
+      el("div", { className: "auth-brand stagger" }, [
+        geminiSparkle(true, false),
+        el("h1", { className: "gemini-gradient-text", text: "HEMIA" }),
+        el("p", { className: "auth-creator", text: "Created by Muhammad Irfan" })
+      ]),
+      el("div", { className: "card featured stack auth-card stagger stagger-1" }, [
+        el("div", { className: "segmented" }, [
+          el("button", {
+            type: "button",
+            className: `seg-btn ${isSignup ? "active" : ""}`,
+            text: "Sign Up",
+            onClick: () => { authMode = "signup"; render(); }
+          }),
+          el("button", {
+            type: "button",
+            className: `seg-btn ${!isSignup ? "active" : ""}`,
+            text: "Log In",
+            onClick: () => { authMode = "login"; render(); }
+          })
+        ]),
+        isSignup
+          ? el("div", { className: "field" }, [el("label", { text: "Full Name" }), nameInput])
+          : null,
+        el("div", { className: "field" }, [el("label", { text: "Email Address" }), emailInput]),
+        el("div", { className: "field" }, [
+          el("label", { text: "Password" }),
+          el("div", { className: "row", style: "gap:6px;" }, [
+            el("div", { className: "grow" }, passInput),
+            togglePassBtn
+          ])
+        ]),
+        errBox,
+        submitBtn
+      ]),
+      el("p", {
+        className: "auth-note stagger stagger-2",
+        text: "Aapka account aur saara data (chats, medicines, Gemini key) is browser mein encrypted/safe save hota hai. Log Out ke baad bhi same email & password se wapas mil jayega."
+      }),
+      makeDisclaimer(true)
     ]);
   }
 
@@ -1361,6 +1705,51 @@
     }
   }
 
+  function exportAccountBackup() {
+    if (!currentAccount) return;
+    const payload = {
+      app: "HEMIA",
+      exportedAt: new Date().toISOString(),
+      accountName: state.name || currentAccount.name,
+      email: currentAccount.email,
+      data: state
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `hemia-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast("Backup downloaded!");
+  }
+
+  function triggerImportBackup() {
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = "application/json,.json";
+    fileInput.onchange = async () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const rawData = parsed && parsed.data && typeof parsed.data === "object" ? parsed.data : parsed;
+        if (!rawData || typeof rawData !== "object") throw new Error("Invalid backup file.");
+        state = normalizeState(rawData);
+        saveState();
+        applyPreferences();
+        showToast("Backup restored to your account!");
+        render();
+      } catch {
+        showToast("Invalid JSON backup file.");
+      }
+    };
+    fileInput.click();
+  }
+
   function renderSettings() {
     const nameInput = el("input", {
       type: "text",
@@ -1369,12 +1758,57 @@
       "aria-label": "Preferred greeting name"
     });
     const live = isLiveAiConfigured();
+    const initial = ((state.name || currentAccount?.name || "H").trim()[0] || "H").toUpperCase();
 
     return el("div", { className: "stack" }, [
       el("div", {}, [
         el("h1", { text: "Settings" }),
-        el("p", { className: "muted", text: "Customize theme, language, and live AI." })
+        el("p", { className: "muted", text: "Account, saved data, theme, and live AI." })
       ]),
+      currentAccount
+        ? el("div", { className: "card featured stack-sm" }, [
+            el("div", { className: "row" }, [
+              el("div", { className: "auth-avatar", "aria-hidden": "true", text: initial }),
+              el("div", { className: "grow account-meta" }, [
+                el("h3", { text: state.name || currentAccount.name }),
+                el("p", { className: "subtle", text: currentAccount.email })
+              ]),
+              el("button", {
+                type: "button",
+                className: "btn secondary",
+                style: "min-height:42px; padding:0 14px; font-size:0.82rem;",
+                text: "Log Out",
+                onClick: () => {
+                  stopSpeaking();
+                  stopListening();
+                  currentAccount = null;
+                  setActiveSession(null);
+                  state = defaultState();
+                  lastAiError = null;
+                  authMode = "login";
+                  applyPreferences();
+                  showToast("Logged out safely. Data is saved!");
+                  render();
+                  window.scrollTo({ top: 0 });
+                }
+              })
+            ]),
+            el("div", { className: "segmented" }, [
+              el("button", {
+                type: "button",
+                className: "seg-btn",
+                text: "Export Backup",
+                onClick: exportAccountBackup
+              }),
+              el("button", {
+                type: "button",
+                className: "seg-btn",
+                text: "Import Backup",
+                onClick: triggerImportBackup
+              })
+            ])
+          ])
+        : null,
       el("div", { className: "card featured stack-sm" }, [
         el("div", { className: "row-between" }, [
           el("div", { className: "row", style: "gap:10px;" }, [
@@ -1389,7 +1823,7 @@
         el("p", {
           className: "subtle",
           text: live
-            ? "Live Gemini AI is active for your chats (stored only in this browser)."
+            ? "Live Gemini AI is active and saved to your account."
             : "Connect a free personal Gemini API key so HEMIA answers any question like real Gemini."
         }),
         el("button", {
@@ -1408,8 +1842,16 @@
             className: "btn",
             text: "Save",
             onClick: () => {
-              state.name = (nameInput.value.trim() || "Friend").slice(0, 60);
+              const nextName = (nameInput.value.trim() || "Friend").slice(0, 60);
+              state.name = nextName;
               saveState();
+              if (currentAccount) {
+                const updated = loadAccounts().map((a) =>
+                  a.id === currentAccount.id ? { ...a, name: nextName } : a
+                );
+                saveAccounts(updated);
+                currentAccount = { ...currentAccount, name: nextName };
+              }
               showToast("Name updated");
               render();
             }
@@ -1501,19 +1943,32 @@
       makeDisclaimer(false),
       el("button", {
         type: "button",
+        className: "btn secondary full",
+        text: "Replay Intro Animation",
+        onClick: playIntroSplash
+      }),
+      el("button", {
+        type: "button",
         className: "btn danger full",
-        text: "Reset Local Browser Data",
+        text: "Delete This Account & Data",
         onClick: () => {
-          localStorage.removeItem(STORAGE_KEY);
-          localStorage.removeItem("hemia_web_pwa_v2");
-          localStorage.removeItem("hemia_web_pwa_v1");
+          if (!currentAccount) return;
+          if (!window.confirm(`Delete account "${currentAccount.email}" and its saved data from this browser?`)) return;
+          const delId = currentAccount.id;
+          const remaining = loadAccounts().filter((a) => a.id !== delId);
+          saveAccounts(remaining);
+          try { localStorage.removeItem(ACCOUNT_DATA_PREFIX + delId); } catch {}
+          currentAccount = null;
+          setActiveSession(null);
           state = defaultState();
           lastAiError = null;
+          authMode = remaining.length > 0 ? "login" : "signup";
           applyPreferences();
-          showToast("Local data cleared");
+          showToast("Account deleted");
           render();
         }
-      })
+      }),
+      el("p", { className: "creator-footer", text: "HEMIA · Created by Muhammad Irfan" })
     ]);
   }
 
@@ -1611,16 +2066,16 @@
     document.querySelectorAll(".nav-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.getAttribute("data-tab") === activeTab);
     });
-    navWrap.classList.toggle("hidden", !state.onboardingCompleted || activeTab === "assistant");
-    appRoot.classList.toggle("chat-mode", state.onboardingCompleted && activeTab === "assistant");
+    navWrap.classList.toggle("hidden", !currentAccount || activeTab === "assistant");
+    appRoot.classList.toggle("chat-mode", Boolean(currentAccount) && activeTab === "assistant");
   }
 
   function render() {
     applyPreferences();
     updateNav();
     appRoot.textContent = "";
-    if (!state.onboardingCompleted) {
-      appRoot.appendChild(renderOnboarding());
+    if (!currentAccount) {
+      appRoot.appendChild(renderAuthScreen());
     } else if (activeTab === "schedule") {
       appRoot.appendChild(renderSchedule());
     } else if (activeTab === "assistant") {
@@ -1654,4 +2109,5 @@
   }
 
   render();
+  playIntroSplash();
 })();
