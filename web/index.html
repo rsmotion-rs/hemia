@@ -2,16 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0F6A5B" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#131314" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="description" content="HEMIA — calm health and medicine companion for adults aged 40+." />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="description" content="HEMIA — calm health & medicine companion with a clean Gemini-style AI chat." />
   <title>HEMIA — Health &amp; Medicine Companion</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./assets/app-icon.jpg" type="image/jpeg" />
   <link rel="apple-touch-icon" href="./assets/app-icon.jpg" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=5" />
 </head>
 <body>
   <main id="app" class="app-shell" aria-live="polite"></main>
@@ -32,7 +32,7 @@
       </button>
       <button type="button" class="nav-btn" data-tab="assistant" aria-label="HEMIA AI">
         <span class="nav-icon-wrap">
-          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/></svg>
         </span>
         <span>HEMIA AI</span>
       </button>
@@ -48,6 +48,6 @@
   <div id="modal-root" class="hidden" role="dialog" aria-modal="true"></div>
   <div id="toast-root" class="hidden" role="status"></div>
 
-  <script src="./app.js" defer></script>
+  <script src="./app.js?v=5" defer></script>
 </body>
 </html>

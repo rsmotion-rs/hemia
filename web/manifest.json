@@ -1,11 +1,11 @@
 {
   "name": "HEMIA — Health & Medicine Companion",
   "short_name": "HEMIA",
-  "description": "Calm health and medicine companion designed for adults aged 40+.",
+  "description": "Calm health and medicine companion with a clean Gemini-style AI chat.",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#101715",
-  "theme_color": "#0F6A5B",
+  "background_color": "#131314",
+  "theme_color": "#131314",
   "orientation": "portrait-primary",
   "icons": [
     {
