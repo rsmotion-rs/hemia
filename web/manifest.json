@@ -1,0 +1,18 @@
+{
+  "name": "HEMIA — Health & Medicine Companion",
+  "short_name": "HEMIA",
+  "description": "Calm Liquid Glass health and medicine companion designed for adults aged 40+.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#060D16",
+  "theme_color": "#10B981",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

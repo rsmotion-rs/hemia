@@ -1,0 +1,6 @@
+{
+  "name": "HEMIA",
+  "description": "Liquid Glass AI-powered health and medicine companion for adults 40+ with daily reminders and four specialized assistants.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

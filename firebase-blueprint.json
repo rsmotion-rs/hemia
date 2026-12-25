@@ -1,0 +1,81 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User preferences, onboarding state, and display name for HEMIA.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Preferred greeting name (1-60 chars)." },
+        "onboardingCompleted": { "type": "boolean", "description": "Whether the user acknowledged the welcome screen and disclaimer." },
+        "themeMode": { "type": "string", "enum": ["SYSTEM", "LIGHT", "DARK"], "description": "Preferred Liquid Glass theme mode." },
+        "fontScale": { "type": "string", "enum": ["NORMAL", "LARGE"], "description": "Preferred readable font scale." },
+        "reducedMotion": { "type": "boolean", "description": "Whether ambient aura drift and spring bounce are reduced." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "displayName", "onboardingCompleted", "themeMode", "fontScale", "reducedMotion", "createdAt", "updatedAt"]
+    },
+    "Medicine": {
+      "title": "Medicine",
+      "description": "A daily scheduled medicine or supplement with timing and meal instructions.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "name": { "type": "string", "description": "Medicine name (1-80 chars)." },
+        "dosage": { "type": "string", "description": "Dosage description such as 500 mg or 1 tablet (1-40 chars)." },
+        "hour": { "type": "integer", "description": "Scheduled hour in 24-hour format (0-23)." },
+        "minute": { "type": "integer", "description": "Scheduled minute (0-59)." },
+        "mealInstruction": { "type": "string", "enum": ["BEFORE_FOOD", "AFTER_FOOD", "WITH_FOOD", "ANY_TIME"], "description": "Meal timing guidance." },
+        "reminderEnabled": { "type": "boolean", "description": "Whether local notification reminders are active." },
+        "notes": { "type": "string", "description": "Optional user notes (0-300 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "dosage", "hour", "minute", "mealInstruction", "reminderEnabled", "createdAt", "updatedAt"]
+    },
+    "DoseLog": {
+      "title": "DoseLog",
+      "description": "Records that a scheduled medicine was taken on a specific date.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "medicineId": { "type": "string", "description": "ID of the medicine document." },
+        "dateKey": { "type": "string", "description": "ISO local date key YYYY-MM-DD." },
+        "takenAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "medicineId", "dateKey", "takenAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A message exchanged with one of HEMIA's four specialized AI assistants.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "assistantType": { "type": "string", "enum": ["HEALTH_INFO", "MEDICINE_REMINDER", "WELLNESS_GUIDE", "EVERYDAY_QA"], "description": "Which specialized AI assistant owns this message." },
+        "role": { "type": "string", "enum": ["USER", "MODEL"], "description": "Speaker role." },
+        "text": { "type": "string", "description": "Message text content (1-6000 chars)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "assistantType", "role", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profile and Liquid Glass accessibility preferences."
+    },
+    "/users/{userId}/medicines/{medicineId}": {
+      "schema": { "$ref": "#/entities/Medicine" },
+      "description": "Per-user daily medicine schedule."
+    },
+    "/users/{userId}/doseLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DoseLog" },
+      "description": "Per-user daily taken dose records keyed by YYYY-MM-DD_medicineId."
+    },
+    "/users/{userId}/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Per-user AI assistant conversation history."
+    }
+  }
+}

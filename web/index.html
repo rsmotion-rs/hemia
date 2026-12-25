@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#10B981" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="description" content="HEMIA — calm Liquid Glass health and medicine companion for adults aged 40+." />
+  <title>HEMIA — Health &amp; Medicine Companion</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="aura-layer" aria-hidden="true">
+    <div class="aura-blob one"></div>
+    <div class="aura-blob two"></div>
+    <div class="aura-blob three"></div>
+    <div class="aura-scrim"></div>
+  </div>
+
+  <main id="app" class="app-shell" aria-live="polite"></main>
+
+  <nav class="bottom-nav-wrap" aria-label="Primary navigation">
+    <div class="bottom-nav" id="bottom-nav">
+      <div class="nav-pill" id="nav-pill" aria-hidden="true"></div>
+      <button type="button" class="nav-btn active" data-tab="home" aria-label="Home">
+        <span class="nav-icon" aria-hidden="true">🏠</span>
+        <span>Home</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="schedule" aria-label="Medicines">
+        <span class="nav-icon" aria-hidden="true">💊</span>
+        <span>Medicines</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="assistants" aria-label="Assistants">
+        <span class="nav-icon" aria-hidden="true">✨</span>
+        <span>Assistants</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="settings" aria-label="Settings">
+        <span class="nav-icon" aria-hidden="true">⚙️</span>
+        <span>Settings</span>
+      </button>
+    </div>
+  </nav>
+
+  <div id="modal-root" class="hidden" role="dialog" aria-modal="true"></div>
+  <div id="toast-root" class="hidden" role="status"></div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

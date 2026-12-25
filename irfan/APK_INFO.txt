@@ -1,0 +1,12 @@
+HEMIA Android APK
+=================
+File: HEMIA.apk (same folder: irfan/HEMIA.apk)
+Size: 34 MB (latest debug build — works without sign-in)
+SHA-256: b0a805dd2fec1cdde7f68c144fcbf6e1a8c2df5853edd045b8652da65479d8a3
+
+Note:
+AI Studio's code editor hides binary .apk files in the sidebar tree.
+To download and install HEMIA.apk on your Android phone:
+1. Use AI Studio's Settings / Export menu -> Export as ZIP (or Download APK).
+2. Unzip the file and open the `irfan` folder — `HEMIA.apk` is inside.
+3. Transfer `HEMIA.apk` to your Android phone and allow "Install unknown apps".
