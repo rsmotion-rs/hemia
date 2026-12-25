@@ -5,6 +5,10 @@
   const ACCOUNTS_KEY = "hemia_accounts_v1";
   const SESSION_KEY = "hemia_session_v1";
   const ACCOUNT_DATA_PREFIX = "hemia_account_data_";
+  const CONFIG_KEY = "hemia_config_v1";
+  const LAST_TAB_KEY = "hemia_last_tab_v1";
+  // Optional: once you create a Google OAuth Web Client ID for https://rsmotion-rs.github.io, paste it here or in Settings.
+  const DEFAULT_GOOGLE_CLIENT_ID = "";
   const DISCLAIMER =
     "HEMIA supports users and does not replace doctors or professional medical advice. Always consult a qualified doctor for diagnosis or treatment.";
 
@@ -267,6 +271,265 @@
       if (accountId) localStorage.setItem(SESSION_KEY, accountId);
       else localStorage.removeItem(SESSION_KEY);
     } catch {}
+  }
+
+  function loadAppConfig() {
+    try {
+      const raw = localStorage.getItem(CONFIG_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function getGoogleClientId() {
+    const cfg = loadAppConfig();
+    const id = String(cfg.googleClientId || DEFAULT_GOOGLE_CLIENT_ID || "").trim();
+    return /\.apps\.googleusercontent\.com$/i.test(id) ? id : "";
+  }
+
+  function saveGoogleClientId(rawId) {
+    const clean = String(rawId || "").trim();
+    const cfg = loadAppConfig();
+    if (clean) cfg.googleClientId = clean;
+    else delete cfg.googleClientId;
+    try {
+      localStorage.setItem(CONFIG_KEY, JSON.stringify(cfg));
+    } catch {}
+  }
+
+  function decodeGoogleJwt(token) {
+    const parts = String(token || "").split(".");
+    if (parts.length < 2) throw new Error("Invalid Google credential.");
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const json = new TextDecoder().decode(bytes);
+    return JSON.parse(json);
+  }
+
+  function suggestNameFromEmail(email) {
+    const local = String(email || "").split("@")[0] || "";
+    const words = local
+      .replace(/[0-9_.\-+]+/g, " ")
+      .trim()
+      .split(/\s+/)
+      .filter((w) => w.length >= 2)
+      .slice(0, 3);
+    if (words.length === 0) return "";
+    return words.map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(" ").slice(0, 60);
+  }
+
+  function suggestNextDoseTime() {
+    const h = new Date().getHours();
+    if (h < 10) return "08:00";
+    if (h < 15) return "13:00";
+    if (h < 19) return "18:00";
+    return "21:00";
+  }
+
+  function handleGoogleCredentialResponse(response) {
+    try {
+      if (!response || !response.credential) {
+        showToast("Google sign-in cancelled.");
+        return;
+      }
+      const profile = decodeGoogleJwt(response.credential);
+      const email = String(profile.email || "").trim().toLowerCase();
+      const fullName = String(profile.name || suggestNameFromEmail(email) || "Friend").trim().slice(0, 60);
+      const picture = /^https:\/\//i.test(String(profile.picture || "")) ? String(profile.picture) : "";
+      const sub = String(profile.sub || "").trim();
+      if (!email) throw new Error("Google email missing.");
+
+      const accounts = loadAccounts();
+      let account = accounts.find((a) => (sub && a.googleSub === sub) || a.email === email);
+      if (!account) {
+        account = {
+          id: `acc_g_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          name: fullName,
+          email,
+          picture,
+          googleSub: sub,
+          provider: "google",
+          createdAt: new Date().toISOString()
+        };
+        const legacyRaw = accounts.length === 0 ? loadLegacyRawState() : null;
+        const initialData = legacyRaw ? normalizeState(legacyRaw) : defaultState();
+        initialData.name = fullName;
+        initialData.onboardingCompleted = true;
+        accounts.push(account);
+        saveAccounts(accounts);
+        currentAccount = account;
+        state = initialData;
+        setActiveSession(account.id);
+        saveState();
+        if (legacyRaw) {
+          try { localStorage.removeItem(STORAGE_KEY); } catch {}
+        }
+        showToast(`Signed in as ${fullName}!`);
+      } else {
+        // Auto-sync latest Google profile name & photo every sign-in
+        account = {
+          ...account,
+          name: fullName || account.name,
+          picture: picture || account.picture || "",
+          googleSub: sub || account.googleSub || "",
+          provider: "google"
+        };
+        saveAccounts(accounts.map((a) => (a.id === account.id ? account : a)));
+        currentAccount = account;
+        setActiveSession(account.id);
+        state = loadAccountState(account);
+        if (fullName && state.name !== fullName) {
+          state.name = fullName;
+          saveState();
+        }
+        showToast(`Welcome back, ${fullName}!`);
+      }
+      lastAiError = null;
+      activeTab = "home";
+      try { localStorage.setItem(LAST_TAB_KEY, activeTab); } catch {}
+      render();
+      window.scrollTo({ top: 0 });
+    } catch (err) {
+      showToast(err?.message || "Google sign-in failed.");
+    }
+  }
+
+  let gisInitializedFor = "";
+  function mountGoogleSignInButton(container, attempt = 0) {
+    const clientId = getGoogleClientId();
+    if (!clientId || !container) return;
+    if (!window.google || !window.google.accounts || !window.google.accounts.id) {
+      if (attempt < 15) setTimeout(() => mountGoogleSignInButton(container, attempt + 1), 300);
+      return;
+    }
+    if (gisInitializedFor !== clientId) {
+      window.google.accounts.id.initialize({
+        client_id: clientId,
+        callback: handleGoogleCredentialResponse,
+        auto_select: false
+      });
+      gisInitializedFor = clientId;
+    }
+    container.textContent = "";
+    const theme = resolvedTheme() === "dark" ? "filled_black" : "outline";
+    window.google.accounts.id.renderButton(container, {
+      type: "standard",
+      theme,
+      size: "large",
+      shape: "pill",
+      text: "continue_with",
+      width: Math.min(340, Math.max(240, (container.clientWidth || 300)))
+    });
+  }
+
+  function openGoogleSetupModal() {
+    const clientInput = el("input", {
+      type: "text",
+      value: getGoogleClientId(),
+      placeholder: "123456-abc.apps.googleusercontent.com",
+      maxlength: "200",
+      autocomplete: "off",
+      autocapitalize: "none",
+      spellcheck: "false",
+      "aria-label": "Google OAuth Web Client ID"
+    });
+    const statusBox = el("div", { className: "hidden", role: "alert" });
+    const originUrl = window.location.origin;
+
+    const closeModal = () => {
+      modalRoot.textContent = "";
+      modalRoot.classList.add("hidden");
+    };
+
+    const sheet = el("div", { className: "card featured modal-sheet stack" }, [
+      el("div", { className: "row-between" }, [
+        el("div", { className: "row", style: "gap:10px;" }, [
+          el("span", { className: "google-badge-g", "aria-hidden": "true", text: "G" }),
+          el("h2", { text: "Setup Google Sign-In" })
+        ]),
+        el("button", { type: "button", className: "icon-btn", "aria-label": "Close", onClick: closeModal }, iconSvg("close", "ic-sm", "currentColor"))
+      ]),
+      el("p", {
+        className: "muted",
+        text: "Real Google Sign-In on karne ke liye apna free OAuth Web Client ID paste karo. Iske baad user jis Google ID se sign up karega, uska asli naam, email & photo automatically save hoga."
+      }),
+      el("a", {
+        href: "https://console.cloud.google.com/apis/credentials",
+        target: "_blank",
+        rel: "noopener noreferrer",
+        className: "link-btn",
+        style: "width:fit-content;"
+      }, [
+        iconSvg("external", "ic-sm", "currentColor"),
+        el("span", { text: "1. Create OAuth Web Client ID" })
+      ]),
+      el("div", { className: "field" }, [
+        el("label", { text: "2. Authorized JavaScript Origin mein yeh add karo:" }),
+        el("div", { className: "origin-copy-box" }, [
+          el("span", { text: originUrl }),
+          el("button", {
+            type: "button",
+            className: "g-action-btn",
+            text: "Copy",
+            onClick: () => {
+              if (navigator.clipboard) {
+                navigator.clipboard.writeText(originUrl).then(() => showToast("Origin copied!")).catch(() => {});
+              }
+            }
+          })
+        ])
+      ]),
+      el("div", { className: "field" }, [
+        el("label", { text: "3. Web Client ID yahan paste karo" }),
+        clientInput
+      ]),
+      statusBox,
+      el("div", { className: "row" }, [
+        getGoogleClientId()
+          ? el("button", {
+              type: "button",
+              className: "btn secondary",
+              text: "Remove",
+              onClick: () => {
+                saveGoogleClientId("");
+                gisInitializedFor = "";
+                closeModal();
+                showToast("Google Client ID removed");
+                render();
+              }
+            })
+          : null,
+        el("button", {
+          type: "button",
+          className: "btn grow",
+          text: "Save & Enable Google Sign-In",
+          onClick: () => {
+            const val = clientInput.value.trim().replace(/^["']|["']$/g, "");
+            if (!/\.apps\.googleusercontent\.com$/i.test(val)) {
+              statusBox.className = "error-note";
+              statusBox.textContent = "Valid Web Client ID daalo (.apps.googleusercontent.com se khatam hota hai).";
+              return;
+            }
+            saveGoogleClientId(val);
+            gisInitializedFor = "";
+            closeModal();
+            showToast("Google Sign-In enabled!");
+            render();
+          }
+        })
+      ])
+    ]);
+
+    modalRoot.textContent = "";
+    modalRoot.className = "modal-backdrop";
+    modalRoot.appendChild(sheet);
+    modalRoot.onclick = (e) => { if (e.target === modalRoot) closeModal(); };
   }
 
   function normalizeState(parsed) {
@@ -1042,6 +1305,15 @@
       spellcheck: "false",
       "aria-label": "Email address"
     });
+    let nameTouched = false;
+    nameInput.addEventListener("input", () => { nameTouched = true; });
+    emailInput.addEventListener("blur", () => {
+      if (!isSignup || nameTouched || nameInput.value.trim()) return;
+      const suggested = suggestNameFromEmail(emailInput.value);
+      if (suggested) {
+        nameInput.value = suggested;
+      }
+    });
     const passInput = el("input", {
       type: "password",
       placeholder: isSignup ? "Create password (min 6 chars)" : "Enter your password",
@@ -1135,6 +1407,7 @@
           }
           lastAiError = null;
           activeTab = "home";
+          try { localStorage.setItem(LAST_TAB_KEY, activeTab); } catch {}
           showToast(`Welcome, ${fullName}! Data saved.`);
           render();
           window.scrollTo({ top: 0 });
@@ -1144,6 +1417,12 @@
             submitBtn.disabled = false;
             submitBtn.textContent = "Log In to HEMIA";
             showErr("Is email se koi account nahi mila. Pehle Sign Up karo.");
+            return;
+          }
+          if (found.provider === "google" && !found.hashHex) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Log In to HEMIA";
+            showErr("Yeh Google account hai. Upar 'Continue with Google' button se login karo.");
             return;
           }
           const checkHash = await hashPassword(password, found.saltHex);
@@ -1158,6 +1437,7 @@
           state = loadAccountState(found);
           lastAiError = null;
           activeTab = "home";
+          try { localStorage.setItem(LAST_TAB_KEY, activeTab); } catch {}
           showToast(`Welcome back, ${state.name || found.name}!`);
           render();
           window.scrollTo({ top: 0 });
@@ -1179,6 +1459,12 @@
       });
     });
 
+    const hasGoogleClient = Boolean(getGoogleClientId());
+    const gisSlot = hasGoogleClient ? el("div", { className: "gis-slot" }) : null;
+    if (gisSlot) {
+      requestAnimationFrame(() => mountGoogleSignInButton(gisSlot));
+    }
+
     return el("div", { className: "auth-screen" }, [
       el("div", { className: "auth-brand stagger" }, [
         geminiSparkle(true, false),
@@ -1186,6 +1472,17 @@
         el("p", { className: "auth-creator", text: "Created by Muhammad Irfan" })
       ]),
       el("div", { className: "card featured stack auth-card stagger stagger-1" }, [
+        hasGoogleClient
+          ? gisSlot
+          : el("button", {
+              type: "button",
+              className: "google-setup-btn",
+              onClick: openGoogleSetupModal
+            }, [
+              el("span", { className: "google-badge-g", "aria-hidden": "true", text: "G" }),
+              el("span", { text: "Enable Real Google Sign-In" })
+            ]),
+        el("div", { className: "auth-divider", text: "or email" }),
         el("div", { className: "auth-tabs", role: "tablist" }, [
           el("button", {
             type: "button",
@@ -1205,7 +1502,7 @@
           })
         ]),
         isSignup
-          ? el("div", { className: "field" }, [el("label", { text: "Full Name" }), nameInput])
+          ? el("div", { className: "field" }, [el("label", { text: "Full Name (auto-fills from Google/email)" }), nameInput])
           : null,
         el("div", { className: "field" }, [el("label", { text: "Email Address" }), emailInput]),
         el("div", { className: "field" }, [
@@ -1220,7 +1517,7 @@
       ]),
       el("p", {
         className: "auth-note stagger stagger-2",
-        text: "Aapka account aur saara data (chats, medicines, Gemini key) is browser mein encrypted/safe save hota hai. Log Out ke baad bhi same email & password se wapas mil jayega."
+        text: "Google se sign up karne par aapka real naam, email aur photo automatically save ho jata hai. Saara data is browser mein safely saved rehta hai."
       }),
       makeDisclaimer(true)
     ]);
@@ -1875,10 +2172,21 @@
       el("div", { className: "list-group" }, [
         currentAccount
           ? el("div", { className: "list-row" }, [
-              el("div", { className: "auth-avatar", "aria-hidden": "true", text: initial }),
+              currentAccount.picture
+                ? el("img", {
+                    src: currentAccount.picture,
+                    alt: state.name || currentAccount.name,
+                    className: "auth-avatar-img",
+                    referrerpolicy: "no-referrer",
+                    onError: (e) => {
+                      const fallback = el("div", { className: "auth-avatar", "aria-hidden": "true", text: initial });
+                      if (e.target && e.target.parentNode) e.target.parentNode.replaceChild(fallback, e.target);
+                    }
+                  })
+                : el("div", { className: "auth-avatar", "aria-hidden": "true", text: initial }),
               el("div", { className: "grow account-meta" }, [
                 el("h3", { text: state.name || currentAccount.name }),
-                el("p", { className: "subtle", text: currentAccount.email })
+                el("p", { className: "subtle", text: currentAccount.provider === "google" ? `${currentAccount.email} · Google` : currentAccount.email })
               ]),
               el("button", {
                 type: "button",
@@ -1904,9 +2212,20 @@
         el("div", { className: "list-row" }, [
           el("div", { className: "grow" }, [
             el("h3", { text: "Display Name" }),
-            el("p", { className: "subtle", text: "Saves automatically" })
+            el("p", { className: "subtle", text: "Auto-filled & auto-saved" })
           ]),
           nameInput
+        ]),
+        el("button", { type: "button", className: "list-row clickable", onClick: openGoogleSetupModal }, [
+          el("span", { className: "google-badge-g", "aria-hidden": "true", text: "G" }),
+          el("div", { className: "grow" }, [
+            el("h3", { text: "Google Sign-In" }),
+            el("p", { className: "subtle", text: getGoogleClientId() ? "Enabled · real Google ID" : "Add OAuth Client ID to enable" })
+          ]),
+          el("span", { className: `status-pill ${getGoogleClientId() ? "live" : ""}` }, [
+            el("span", { className: "status-dot" }),
+            el("span", { text: getGoogleClientId() ? "Ready" : "Setup" })
+          ])
         ]),
         el("button", { type: "button", className: "list-row clickable", onClick: openLiveAiModal }, [
           geminiSparkle(false, false),
@@ -2057,7 +2376,7 @@
     const isEdit = Boolean(existing);
     const nameEl = el("input", { type: "text", maxlength: "80", placeholder: "e.g., Vitamin D3", value: existing?.name || "" });
     const dosageEl = el("input", { type: "text", maxlength: "40", placeholder: "e.g., 1 tablet / 500mg", value: existing?.dosage || "" });
-    const timeEl = el("input", { type: "time", value: existing?.time || "08:00" });
+    const timeEl = el("input", { type: "time", value: existing?.time || suggestNextDoseTime() });
     const mealEl = el("select", {}, [
       ["After food", "After food"],
       ["Before food", "Before food"],
@@ -2136,6 +2455,7 @@
 
   function switchTab(tab) {
     activeTab = tab;
+    try { localStorage.setItem(LAST_TAB_KEY, tab); } catch {}
     stopListening();
     stopSpeaking();
     render();
@@ -2189,6 +2509,12 @@
     });
   }
 
+  try {
+    const savedTab = localStorage.getItem(LAST_TAB_KEY);
+    if (currentAccount && ["home", "schedule", "assistant", "settings"].includes(savedTab)) {
+      activeTab = savedTab;
+    }
+  } catch {}
   render();
   playIntroSplash();
 })();
